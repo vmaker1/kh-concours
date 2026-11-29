@@ -151,7 +151,8 @@ var App = (function () {
     document.addEventListener('keydown', onKey);
     bg.addEventListener('click', function (e) { if (e.target === bg && !opts.sticky) close(); });
     $$('[data-close]', bg).forEach(function (b) { b.addEventListener('click', close); });
-    var first = $('input,select,textarea', bg); if (first) setTimeout(function () { first.focus(); }, 30);
+    // 처음 칸에 커서 — 이미 창 안 칸에 들어가 있으면(바로 입력 중이면) 건드리지 않아요
+    setTimeout(function () { if (bg.contains(document.activeElement)) return; var first = $('input,select,textarea', bg); if (first) first.focus(); }, 30);
     return { el: bg.firstChild, close: close };
   }
   function confirmBox(msg, okLabel, danger) {

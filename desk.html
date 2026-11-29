@@ -235,7 +235,7 @@
       api('setEntry', { entryId: eid, drawNo: dn, attend: 'Y' }, 'desk').then(() => {
         toast(v ? '추첨번호 ' + v + '번 저장 — 이 조 ' + dn + '번째 연주' : '저장했어요', 'ok');
         $('#q').value = ''; $('#who').innerHTML = '';
-        open(CUR).then(() => $('#q').focus());
+        open(CUR).then(() => { if (!document.querySelector('.modal-bg')) $('#q').focus(); });
       }).catch(onErr);
     });
   }
