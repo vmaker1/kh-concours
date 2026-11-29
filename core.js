@@ -1345,6 +1345,36 @@ var KC = (function () {
   // 성(姓) — 두 글자 성은 따로 봄
   var SUR2 = ['남궁', '황보', '제갈', '선우', '독고', '사공', '서문', '동방', '어금', '망절', '장곡'];
   function surnameOf(n) { n = s(n).replace(/\s/g, ''); if (!n) return ''; var two = n.slice(0, 2); return n.length > 2 && SUR2.indexOf(two) >= 0 ? two : n.charAt(0); }
+  // 동명이인 비교용 이름 (띄어쓰기·뒤에 붙은 숫자 무시)
+  function nameKey(n) { return s(n).replace(/\s+/g, '').replace(/\d+\**$/, ''); }
+  // 조마다 같은 이름이 둘 이상이면 다른 조 사람과 맞바꿈 → 끝까지 못 푼 이름 목록 (조가 하나뿐일 때 등)
+  function noTwins(info, keep) {
+    keep = keep || {};
+    for (var pass = 0; pass < 4; pass++) {
+      var moved = false;
+      info.forEach(function (a) {
+        var seen = {};
+        a.members.slice().forEach(function (x) {
+          var n = nameKey(x.name);
+          if (!seen[n]) { seen[n] = 1; return; }
+          var ok = info.some(function (b) {
+            if (b === a || b.members.some(function (m) { return nameKey(m.name) === n; })) return false;
+            return b.members.some(function (y, yi) {
+              if (!!keep[y.id] !== !!keep[x.id]) return false;
+              var yn = nameKey(y.name);
+              if (a.members.some(function (m) { return m !== x && nameKey(m.name) === yn; })) return false;
+              a.members[a.members.indexOf(x)] = y; b.members[yi] = x; return true;
+            });
+          });
+          if (ok) moved = true;
+        });
+      });
+      if (!moved) break;
+    }
+    var left = [];
+    info.forEach(function (a) { var c = {}; a.members.forEach(function (m) { var n = nameKey(m.name); c[n] = (c[n] || 0) + 1; if (c[n] === 2) left.push(s(m.name)); }); });
+    return left;
+  }
   function shuffle(a) { for (var k = a.length - 1; k > 0; k--) { var j = Math.floor(Math.random() * (k + 1)); var t = a[k]; a[k] = a[j]; a[j] = t; } return a; }
 
   def('generateSessions', 'admin', true, function (db, p) {
@@ -1426,7 +1456,8 @@ var KC = (function () {
           info.forEach(function (a) {
             if (a.members.length >= a.cap) return;
             var same = a.members.filter(function (m) { return surnameOf(m.name) === sur; }).length;
-            var key = [(same + 1) / a.cap, -(a.cap - a.members.length) / a.cap, Math.random()];
+            var twin = a.members.some(function (m) { return nameKey(m.name) === nameKey(q.name); }) ? 1000 : 0;   // 동명이인은 다른 조로
+            var key = [twin + (same + 1) / a.cap, -(a.cap - a.members.length) / a.cap, Math.random()];
             if (!bk || key[0] < bk[0] - 1e-9 || (Math.abs(key[0] - bk[0]) < 1e-9 && (key[1] < bk[1] - 1e-9 || (Math.abs(key[1] - bk[1]) < 1e-9 && key[2] < bk[2])))) { best = a; bk = key; }
           });
           if (best) best.members.push(q);
@@ -1437,6 +1468,8 @@ var KC = (function () {
         while (a.members.length < a.cap && ri < rest2.length) a.members.push(rest2[ri++]);
       });
     }
+    // ③ 같은 조에 이름이 같은 사람(동명이인)이 없게 — 겹치면 다른 조 사람과 맞바꿈(먼 지역 오후 배치는 같은 쪽끼리만)
+    var twinLeft = noTwins(info, farIds);
     var sessions = [], entries = [], idx = 0;
     info.forEach(function (a) {
       var x = slots[a.i], i = a.i, sid = round + '-' + stamp + '-' + (i + 1);
@@ -1459,7 +1492,7 @@ var KC = (function () {
     // 같은 날 다른 부문과 겹치면 뒤로 밀어 맞춤 (인원이 늘었거나 같은 시각에 잡힌 경우) — 새로 편성한 부문이 같은 시각이면 뒤로
     var rt = p.retime === false ? { moved: [], skipped: [] } : retimeDates(db, round, sessions.map(function (x) { return x.date; }), { late: gk });
     db.log('admin', 'generateSessions', { round: round, group: gk, sessions: sessions.length, people: n, order: order, far: farStat, moved: rt.moved.length });
-    return { sessions: sessions.length, people: n, order: order, far: farStat, moved: rt.moved };
+    return { sessions: sessions.length, people: n, order: order, far: farStat, moved: rt.moved, twins: twinLeft };
   });
 
   function eligibleOf(db, round, gk) {
@@ -1517,7 +1550,7 @@ var KC = (function () {
       try {
         var extra = []; Object.keys(byG).forEach(function (g2) { if (g2 !== gk) byG[g2].forEach(function (x) { extra.push({ date: x.date, startTime: x.startTime }); }); });
         var r = A.generateSessions.run(db, { round: round, groupKey: gk, slots: byG[gk], farAfternoon: p.farAfternoon !== false, force: !!p.force, order: p.order, extraStarts: extra, retime: false });
-        out.push({ groupKey: gk, ok: true, sessions: r.sessions, people: r.people, far: r.far, absorbed: absorbed[gk] || 0 });
+        out.push({ groupKey: gk, ok: true, sessions: r.sessions, people: r.people, far: r.far, absorbed: absorbed[gk] || 0, twins: r.twins || [] });
       } catch (e) { out.push({ groupKey: gk, ok: false, msg: e.message }); }
       db.invalidate();
     });
@@ -1561,7 +1594,9 @@ var KC = (function () {
     var to = db.t('Sessions').filter(function (x) { return x.sessionId === p.sessionId; })[0];
     if (!e || !to) fail('대상을 찾을 수 없습니다.');
     if (to.round !== e.round) fail('같은 라운드 안에서만 옮길 수 있습니다.');
-    var from = e.sessionId;
+    var from = e.sessionId, pm = db.pmap(), me = nameKey((pm[e.pid] || {}).name);
+    var twin = db.t('Entries').filter(function (x) { return x.sessionId === to.sessionId && x.entryId !== e.entryId && nameKey((pm[x.pid] || {}).name) === me; })[0];
+    if (twin && !p.force) fail('옮길 조에 이름이 같은 사람(' + (pm[twin.pid] || {}).name + ')이 이미 있어요. 동명이인은 다른 조로 옮겨 주세요.');
     db.upsert('Entries', [{ entryId: e.entryId, sessionId: to.sessionId, drawNo: '' }]);
     recalcSessionEnd(db, db.cfg(), [from, to.sessionId]);
     db.log('admin', 'moveEntry', e.entryId + ' → ' + to.sessionId);
@@ -1705,6 +1740,13 @@ var KC = (function () {
     };
   });
 
+  // 동명이인 이름 (취소·환불 빼고 두 명 이상)
+  function twinNames(db) {
+    var c = {}, out = {};
+    db.t('Participants').forEach(function (q) { if (/취소|환불/.test(s(q.status) + s(q.payStatus))) return; var n = nameKey(q.name); if (n) c[n] = (c[n] || 0) + 1; });
+    Object.keys(c).forEach(function (n) { if (c[n] > 1) out[n] = c[n]; });
+    return out;
+  }
   // 라운드별 곡목 수정 기록 (참가자마다 최근 것부터)
   function pieceHistory(db, round) {
     var out = {};
@@ -1715,10 +1757,10 @@ var KC = (function () {
   def('deskSession', 'desk', false, function (db, p) {
     var x = db.t('Sessions').filter(function (q) { return q.sessionId === p.sessionId; })[0];
     if (!x) fail('조 정보를 찾을 수 없습니다.');
-    var pm = db.pmap(), po = perfOrders(db, x.round, x.groupKey), cfg = db.cfg(), ph = pieceHistory(db, x.round);
+    var pm = db.pmap(), po = perfOrders(db, x.round, x.groupKey), cfg = db.cfg(), ph = pieceHistory(db, x.round), tw = twinNames(db);
     var list = db.t('Entries').filter(function (e) { return e.sessionId === x.sessionId; }).map(function (e) {
       var q = pm[e.pid] || {};
-      return { entryId: e.entryId, pid: e.pid, name: q.name, birth: q.birth, school: q.school, grade: q.grade, phone4: digits(q.phone).slice(-4), guardian: q.guardianName, seq: +e.seq, drawNo: s(e.drawNo), perfOrder: po[e.entryId], attend: s(e.attend), checkinAt: s(e.checkinAt), pieces: piecesFor(q, x.round), pieceLog: ph[e.pid] || [] };
+      return { entryId: e.entryId, pid: e.pid, name: q.name, birth: q.birth, school: q.school, grade: q.grade, phone4: digits(q.phone).slice(-4), guardian: q.guardianName, seq: +e.seq, drawNo: s(e.drawNo), perfOrder: po[e.entryId], attend: s(e.attend), checkinAt: s(e.checkinAt), pieces: piecesFor(q, x.round), pieceLog: ph[e.pid] || [], twin: !!tw[nameKey(q.name)] };
     }).sort(function (a, b) { return a.seq - b.seq; });
     return { session: sessionView(x), round: x.round, roundName: roundCfg(cfg, x.round).name, groupKey: x.groupKey, groupLabel: groupLabel(x.groupKey), title: cfg.title, list: list, current: s(x.current), offset: sessionOffsets(db, x.round, x.groupKey)[x.sessionId] || 0 };
   });
@@ -2575,7 +2617,7 @@ var KC = (function () {
     normDate: normDate, normTime: normTime, cmpKo: cmpKo, digits: digits, randToken: randToken,
     parsePieces: parsePieces, normPieces: normPieces, piecesFor: piecesFor, pieceLine: pieceLine, piecesText: piecesText,
     splitDivision: splitDivision, normCategory: normCategory, pieceEditState: pieceEditState, regionOf: regionOf, isFar: isFar,
-    planDay: planDay, retimeDay: retimeDay, pieceChangeKind: pieceChangeKind, FIELD_LABEL: FIELD_LABEL, planAll: planAll, autoPlan: autoPlan, durMin: durMin, parseSec: parseSec, fmtSec: fmtSec, parseBlocks: parseBlocks,
+    planDay: planDay, retimeDay: retimeDay, nameKey: nameKey, pieceChangeKind: pieceChangeKind, FIELD_LABEL: FIELD_LABEL, planAll: planAll, autoPlan: autoPlan, durMin: durMin, parseSec: parseSec, fmtSec: fmtSec, parseBlocks: parseBlocks,
     withholding: withholding, prizeTable: prizeTable, prizeAmount: prizeAmount, workMinutes: workMinutes, staffPay: staffPay, weekKey: weekKey,
     parseIdText: parseIdText, parseBankText: parseBankText, judgeCovers: judgeCovers,
     parseJudgeRates: parseJudgeRates, judgeDayFee: judgeDayFee, parseDayInfo: parseDayInfo, dayInfoStr: dayInfoStr, isWeekend: isWeekend,
