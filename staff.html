@@ -56,6 +56,7 @@
   App.demoBar();
   const T = new URLSearchParams(location.search).get('t') || '';
   let ME = null, PH4 = '', SIG = { dirty: false };
+  const OCR = {};   // 이번에 올린 사진에서 읽은 값 — 제출할 때 입력값과 맞춰 봄 (저장 안 함)
   const out = $('#out');
   const BANKS = ['국민', '신한', '우리', '하나', '농협', '기업', 'SC제일', '씨티', '카카오뱅크', '토스뱅크', '케이뱅크', '새마을금고', '신협', '우체국', '수협', 'iM뱅크', '부산', '경남', '광주', '전북', '제주', '산업'];
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -172,6 +173,7 @@
         ME[kind === 'id' ? 'hasId' : 'hasBank'] = true;
         if (kind === 'id') ME.idCheck = r.idCheck || '';
         const keep = collect(); render(); restore(keep);
+        if (r.ocr) OCR[kind] = r.ocr;
         if (r.ocr) showOcr(kind, r.ocr); else if (r.ocrError) $('#ocrbox').innerHTML = '<div class="ocr">' + esc(r.ocrError) + '</div>';
       }).catch(err => { lb.textContent = old; toast(err.message, 'bad'); });
   }
@@ -241,9 +243,21 @@
     const ac = String(o.ac || '').replace(/[^\d-]/g, ''), rr = String(o.rr || '').trim();
     if (ac && ac.replace(/\D/g, '').length < 8) return toast('계좌번호를 다시 확인해 주세요', 'bad');
     if (rr && !KCrypto.rrnValid(rr)) return toast('주민등록번호 13자리를 다시 확인해 주세요', 'bad');
+    // 사진에서 읽은 값과 입력한 값 맞춰 보기 — 다르면 한 번 더 확인
+    const ent = { name: v.name, rrn: rr, rrnMask: v.rrnMask, bank: o.bk, account: ac, accountMask: v.accountMask, holder: o.ho };
+    const sc = { at: new Date().toISOString().slice(0, 16).replace('T', ' ') }, LB = { name: '이름', rrn: '주민등록번호', bank: '은행', account: '계좌번호', holder: '예금주' }, diffs = [];
+    if (OCR.id) { const r = KC.docMatch('id', ent, { parsed: OCR.id }); sc.id = r.f; Object.keys(r.f).forEach(k => { if (r.f[k] === 'diff') diffs.push('신분증의 ' + LB[k] + (r.seen[k] ? ' (사진: ' + r.seen[k] + ')' : '')); }); }
+    if (OCR.bank) { const r = KC.docMatch('bank', ent, { parsed: OCR.bank }); sc.bank = r.f; Object.keys(r.f).forEach(k => { if (r.f[k] === 'diff') diffs.push('통장의 ' + LB[k] + (r.seen[k] ? ' (사진: ' + r.seen[k] + ')' : '')); }); }
+    const go = () => send(final, btn, o, info, agree, ac, rr, sc.id || sc.bank ? sc : null);
+    if (final && diffs.length) return App.confirmBox('입력한 값이 사진과 달라요:\n· ' + diffs.join('\n· ') + '\n\n사진을 잘못 읽었을 수도 있어요. 입력한 값이 맞으면 그대로 제출하고, 아니면 [취소]를 눌러 고쳐 주세요.', '입력한 값이 맞아요, 제출').then(ok => ok && go());
+    go();
+  }
+  function send(final, btn, o, info, agree, ac, rr, sc) {
+    const C = ME.cfg || {};
     busy(btn, true);
     const pre = SIG.dirty ? saveSig(null) : Promise.resolve();
     const p = { t: T, phone4: PH4, info, agree, final };
+    if (sc) p.selfCheck = JSON.stringify(sc);
     pre.then(() => Promise.all([ac ? KCrypto.encrypt(C.pubKey, ac) : null, rr ? KCrypto.encrypt(C.pubKey, KCrypto.rrnFormat(rr)) : null]))
       .then(([ea, er]) => {
         if (ea) { p.accountEnc = ea; p.accountMask = KCrypto.maskAccount(ac); }

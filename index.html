@@ -250,6 +250,7 @@
             return;
           }
           const o = r.ocr || {}, msg = [];
+          if (r.ocr) v.prizeOcr = r.ocr;   // 제출할 때 입력값과 맞춰 봄 (저장 안 함)
           if (o.bank) { const sel = $('#pzb'); sel.value = Array.from(sel.options).some(x => x.value === o.bank) ? o.bank : '기타'; msg.push('은행 ' + o.bank); }
           if (o.account) { $('#pza').value = o.account; msg.push('계좌번호'); }
           if (o.holder) { $('#pzh').value = o.holder; msg.push('예금주 ' + o.holder); }
@@ -266,12 +267,23 @@
       if (!$('#pzag').checked) return toast('개인정보 수집·이용에 동의해 주세요', 'bad');
       if (ac.replace(/\D/g, '').length < 8) return toast('계좌번호를 확인해 주세요', 'bad');
       if (rrEl && !KCrypto.rrnValid(rr)) return toast('입상자 주민등록번호 13자리를 확인해 주세요', 'bad');
+      let sc = null;
+      const run = () => {
       busy(pg, true);
       Promise.all([KCrypto.encrypt(INFO.pubKey, ac), rrEl ? KCrypto.encrypt(INFO.pubKey, KCrypto.rrnFormat(rr)) : null])
         .then(([ea, er]) => api('submitPrize', Object.assign(creds(v), { holderType: ht, holder: $('#pzh').value, relation: ht === '보호자' ? $('#pzr').value : '본인', bank: $('#pzb').value, accountEnc: ea, accountMask: KCrypto.maskAccount(ac),
-          rrnEnc: er || '', rrnMask: rrEl ? KCrypto.maskRrn(rr) : '', attend: $('#pzat').value, attendCount: $('#pzc').value, mailAddress: $('#pzm').value, agree: true, idRrn: true })))
+          rrnEnc: er || '', rrnMask: rrEl ? KCrypto.maskRrn(rr) : '', attend: $('#pzat').value, attendCount: $('#pzc').value, mailAddress: $('#pzm').value, agree: true, idRrn: true }, sc ? { selfCheck: JSON.stringify(sc) } : {})))
         .then(z => { v.prize = z; PZ = null; render(LAST, true); toast('상금 수령 정보를 제출했어요', 'ok'); })
         .catch(err => { busy(pg, false); toast(err.message, 'bad'); });
+      };
+      // 통장 사진에서 읽은 값과 입력한 값 맞춰 보기
+      if (v.prizeOcr) {
+        const r = KC.docMatch('bank', { bank: $('#pzb').value, account: ac, holder: $('#pzh').value }, { parsed: v.prizeOcr }), LB = { bank: '은행', account: '계좌번호', holder: '예금주' };
+        sc = { at: new Date().toISOString().slice(0, 16).replace('T', ' '), bank: r.f };
+        const diffs = Object.keys(r.f).filter(k => r.f[k] === 'diff').map(k => '통장의 ' + LB[k] + (r.seen[k] ? ' (사진: ' + r.seen[k] + ')' : ''));
+        if (diffs.length) return App.confirmBox('입력한 값이 통장 사진과 달라요:\n· ' + diffs.join('\n· ') + '\n\n사진을 잘못 읽었을 수도 있어요. 입력한 값이 맞으면 그대로 제출하고, 아니면 [취소]를 눌러 고쳐 주세요.', '입력한 값이 맞아요, 제출').then(ok => ok && run());
+      }
+      run();
     });
   }
   function render(list, keepScroll) {

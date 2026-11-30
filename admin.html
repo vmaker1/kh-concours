@@ -115,12 +115,14 @@
 <script src="crypto.js"></script>
 <script src="admin-docs.js"></script>
 <script src="judgelist.js"></script>
+<script src="check.js"></script>
+<script src="omr.js"></script>
 <script>
 {
 const { $, $$, esc, api, toast, modal, confirmBox, busy, fmtDate, fmtBirth } = App;
 App.demoBar();
 const app = $('#app');
-const TABS_ALL = [['dash', '현황'], ['people', '참가자'], ['pay', '입금대조'], ['plan', '시간표'], ['sched', '조편성'], ['print', '출석부·인쇄'], ['judges', '심사위원'], ['results', '채점결과'], ['notice', '공지'], ['docs', '문서·출력'], ['staff', '인력·지급'], ['arch', '지난 회차'], ['settings', '설정']];
+const TABS_ALL = [['dash', '현황'], ['people', '참가자'], ['pay', '입금대조'], ['plan', '시간표'], ['sched', '조편성'], ['check', '점검'], ['print', '출석부·인쇄'], ['judges', '심사위원'], ['results', '채점결과'], ['notice', '공지'], ['docs', '문서·출력'], ['staff', '인력·지급'], ['arch', '지난 회차'], ['settings', '설정']];
 // 가상계좌(기본)면 입금대조 탭은 숨김 — 설정 payMode=match 로 바꾸면 다시 보임
 const TABS_NOW = () => TABS_ALL.filter(t => t[0] !== 'pay' || (D && D.cfg && D.cfg.payMode === 'match'));
 let D = null, TAB = (location.hash || '#dash').slice(1), ROUND = 'R1', RES_GROUP = null, PFILTER = { q: '', g: '', pay: '' };
@@ -224,14 +226,14 @@ function shell() {
     fetchD(true).then(() => { if (ep !== EPOCH) return; shell(); toast('최신 데이터로 불러왔어요'); }).catch(err => { b.disabled = false; b.textContent = '새로고침'; onErr(err); });
   });
   $('#lo').addEventListener('click', () => { EPOCH++; D = null; VER = ''; App.setToken('admin', null); needLogin(); });
-  ({ dash, people, pay, plan: planTab, sched, print: printTab, judges, results, notice: noticeTab, docs: () => ADMX.docs(), staff: () => ADMX.staff(), arch, settings })[TAB]();
+  ({ dash, people, pay, plan: planTab, sched, check: checkTab, print: printTab, judges, results, notice: noticeTab, docs: () => ADMX.docs(), staff: () => ADMX.staff(), arch, settings })[TAB]();
 }
 const view = () => $('#view');
 const refresh = () => load();
 // 문서·출력 / 인력·지급 탭(admin-docs.js)에 넘겨 주는 것
 window.ADM = { get D() { return D; }, call, load, refresh, view, onErr, rname, GL,
   // 인쇄물 점검(자동 시험)용
-  PRN: { attHTML: (a, b) => attHTML(a, b), slipPages: a => slipPages(a), doPrint: (sid, k) => { PSES = sid; doPrint(k); }, judgeDays: o => printJudgeDays(FM.judgeDayPages(D, o)) } };
+  PRN: { attHTML: (a, b) => attHTML(a, b), slipPages: a => slipPages(a), doPrint: (sid, k) => { PSES = sid; doPrint(k); }, judgeDays: o => printJudgeDays(FM.judgeDayPages(D, o)) }, OMRP: { pages: r => omrPagesOf(r), scan: r => scanDialog(r) }, CHK: { run: r => KCHK.run(D, { round: r }) } };
 
 /* ================= 현황 ================= */
 // 숫자만 보는 화면. 전년 자료(Config.prevStats)는 전년 신청자 엑셀에서 인원 수만 뽑아 둔 것 — 이름·연락처는 없음
@@ -262,6 +264,15 @@ function deltaTxt(cur, prev, lab) {
   return (lab || '전년') + ' ' + nf(prev) + ' · ' + (d > 0 ? '▲' + nf(d) : d < 0 ? '▼' + nf(-d) : '같음') + (prev && d ? ' (' + (d > 0 ? '+' : '') + pc + '%)' : '');
 }
 const GRADE_ORDER = ['초1', '초2', '초3', '초4', '초5', '초6', '초 졸업', '중1', '중2', '중3', '중 졸업', '고1', '고2', '고3', '고 졸업', '대학·일반1', '대학·일반2', '대학·일반3', '대학·일반4', '대학·일반 졸업', '대학·일반'];
+// 현황: 점검 한 줄 — 편성을 시작했으면 남은 문제 수와 마지막 점검
+function dashCheck() {
+  if (!D.sessions.some(x => x.round === 'R1')) return '';
+  const R = KCHK.run(D, { round: D.sessions.some(x => x.round === 'R2') ? 'R2' : 'R1' }), L = CHK_LOG().filter(x => x.round === R.round), last = L[L.length - 1];
+  const ok = R.rows.every(r => r.ok) && !R.counts.bad;
+  return '<div class="note ' + (ok ? 'ok' : 'bad') + '" style="margin:12px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>' + esc(rname(R.round)) + ' 명단 점검</b> ' +
+    (ok ? '숫자 맞음 · 꼭 고칠 것 없음' : '꼭 고칠 것 <b>' + R.counts.bad + '</b>건' + (R.rows.some(r => !r.ok && r.diff != null) ? ' · 인원이 안 맞는 부문 ' + R.rows.filter(r => !r.ok && r.diff != null).length + '개' : '')) + (R.counts.warn ? ' · 확인할 것 ' + R.counts.warn + '건' : '') +
+    '<span class="small muted">' + (last ? '마지막 점검: ' + last.no + '차 ' + esc(String(last.time).slice(5, 16)) + ' ' + esc(last.by) : '아직 점검 기록 없음') + '</span><span class="sp"></span><button class="sm" id="gochk">점검 열기</button></div>';
+}
 function dash() {
   const cfg = D.cfg, O = seasonOpts();
   let BO = O.find(o => o.id === DBASE); if (!BO) { BO = O[0]; DBASE = 'live'; }
@@ -380,6 +391,7 @@ function dash() {
       kpi('환불·취소', S.cancel, PV && PV.cancel) +
       kpi('지방 참가자', S.far, PV && PV.far, '', '오후 조 우선 배정 대상') + '</div>' +
     (S.total || !LIVE ? '' : '<div class="note" style="margin:12px 0">아직 참가자가 없어요. <b>참가자</b> 탭에서 홈페이지 신청자 엑셀을 불러오면 여기 숫자가 채워져요.' + (PV ? '' : ' 아래 <b>비교 자료</b>에 작년 파일을 넣어 두면 올해 접수가 시작될 때 바로 비교돼요.') + '</div>') +
+    (LIVE ? dashCheck() : '') +
     '<div class="card" style="margin-top:16px"><div class="row"><h2 style="margin:0">부문별 신청 현황</h2><span class="sp"></span>' + (S.first ? '<span class="small muted">접수 ' + esc(S.first) + ' ~ ' + esc(S.last) + ' · 남 ' + nf(S.male) + ' / 여 ' + nf(S.female) + '</span>' : '') + '</div>' +
       pivot + '<p class="small muted" style="margin:6px 0 0">신청 = 취소·환불 제외. ' + (PV ? '오른쪽 회색 = ' + esc(yPrev) + ', 증감은 계 기준.' : '위쪽 비교에서 회차를 고르면 오른쪽에 그 회차 표가 붙어요.') + '</p>' +
       '<details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:700">입금·성별·지방까지 자세히</summary>' +
@@ -405,6 +417,7 @@ function dash() {
   const pvf = $('#pvf'); if (pvf) pvf.addEventListener('change', e => { if (e.target.files[0]) loadPrevFile(e.target.files[0]); e.target.value = ''; });
   $('#dbase').addEventListener('change', e => { DBASE = e.target.value; DCMP = null; dash(); });
   $('#dcmp').addEventListener('change', e => { DCMP = e.target.value; dash(); });
+  const gc = $('#gochk'); if (gc) gc.addEventListener('click', () => { TAB = 'check'; location.hash = TAB; shell(); window.scrollTo(0, 0); });
   ['#goarch', '#goarch2'].forEach(id => { const b = $(id); if (b) b.addEventListener('click', () => { TAB = 'arch'; location.hash = TAB; shell(); window.scrollTo(0, 0); }); });
   const pvx = $('#pvx'); if (pvx) pvx.addEventListener('click', () => confirmBox('예전 방식으로 넣은 전년 비교 자료를 지울까요?', '지우기', true).then(ok => ok && call('setConfig', { values: { prevStats: '' } }).then(() => { toast('지웠어요', 'ok'); refresh(); }).catch(onErr)));
 }
@@ -526,7 +539,8 @@ function editPerson(p) {
     call('saveParticipant', { row, note: ($('#penote', m.el) || {}).value || '' }).then(() => { m.close(); toast('저장했어요 — 바뀐 내용은 수정 기록에 남아요', 'ok'); refresh(); }).catch(onErr);
   });
 }
-function importFile(file) {
+function importFile(file, opt) {
+  opt = opt || {};
   App.readWorkbook(file).then(sheets => {
     let sh = sheets[0], hi = -1;
     for (const s of sheets) { hi = App.findHeaderRow(s.rows, ['이름']); if (hi >= 0) { sh = s; break; } }
@@ -534,13 +548,15 @@ function importFile(file) {
     const header = sh.rows[hi].map(x => String(x).trim()), body = sh.rows.slice(hi + 1).filter(r => r.some(c => String(c).trim()));
     const map = App.autoMap(header);
     const opts = '<option value="-1">(없음)</option>' + header.map((h, i) => '<option value="' + i + '">' + esc(h || ('열' + (i + 1))) + '</option>').join('');
-    const m = modal('<h2>신청자 엑셀 불러오기</h2><p class="muted small">' + esc(file.name) + ' · 시트 "' + esc(sh.name) + '" · ' + body.length + '줄. 열 연결을 확인해 주세요.</p>' +
+    const m = modal('<h2>' + (opt.compare ? '원본 신청자 파일과 대조' : '신청자 엑셀 불러오기') + '</h2><p class="muted small">' + esc(file.name) + ' · 시트 "' + esc(sh.name) + '" · ' + body.length + '줄. 열 연결을 확인해 주세요.</p>' +
       '<div class="mapgrid">' + Object.keys(App.FIELD_LABEL).map(f => '<div><label>' + App.FIELD_LABEL[f] + (['id', 'name', 'birth', 'division', 'category'].includes(f) ? ' *' : '') + '</label><select data-f="' + f + '">' + opts + '</select></div>').join('') + '</div>' +
-      '<hr><div class="row"><label class="inline"><input type="radio" name="md" value="merge" checked> 기존 명단에 합치기 (같은 접수번호는 갱신)</label><label class="inline"><input type="radio" name="md" value="replace"> 전체 바꾸기</label></div>' +
+      '<hr><div class="row"><label class="inline"><input type="radio" name="md" value="merge"' + (opt.compare ? '' : ' checked') + '> 기존 명단에 합치기 (같은 접수번호는 갱신)</label><label class="inline"><input type="radio" name="md" value="replace"> 전체 바꾸기</label><label class="inline"><input type="radio" name="md" value="compare"' + (opt.compare ? ' checked' : '') + '> <b>대조만 하기</b> (저장 안 함 — 빠진 사람·바뀐 정보 찾기)</label></div>' +
       (D.cfg.payMode === 'match' ? '<p class="small muted">입금 확인된 사람은 새 파일에 미입금으로 나와도 입금 확인 상태를 유지해요.</p>' : '<p class="small muted">가상계좌 방식이라 파일의 <b>결제 상태</b>(입금 확인·입금 대기·환불)를 그대로 씁니다. 입금이 늘면 새로 내려받아 다시 올리면 돼요. 조편성은 <b>입금 확인</b>된 사람만 들어가요.</p>') +
       (App.hasPieceColumns(header) ? '<div class="note ok small">곡목 열을 찾았어요: ' + esc(header.filter(h => /^(예선|본선)\s*.*곡명$/.test(String(h).trim())).join(', ')) + ' → 예선·본선 곡목으로 나눠 저장하고, 심사위원 화면과 곡목표에 연주순서대로 보여 줍니다.</div>' : '') +
       '<div id="pv" class="scroll" style="margin:10px 0"></div><div class="row end"><button data-close>취소</button><button class="pri" id="go">' + body.length + '명 불러오기</button></div>', { wide: true });
     $$('[data-f]', m.el).forEach(s => { s.value = String(map[s.dataset.f]); s.addEventListener('change', pv); });
+    const golab = () => { const md = $('[name=md]:checked', m.el).value; $('#go', m.el).textContent = md === 'compare' ? body.length + '줄 대조하기' : body.length + '명 불러오기'; };
+    $$('[name=md]', m.el).forEach(r => r.addEventListener('change', golab));
     function rowsNow() {
       const mm = {}; $$('[data-f]', m.el).forEach(s => mm[s.dataset.f] = +s.value);
       return body.map(r => { const o = {}; Object.keys(mm).forEach(f => o[f] = mm[f] >= 0 ? String(r[mm[f]] || '').trim() : ''); if (o.address2) o.address = (o.address + ' ' + o.address2).trim(); delete o.address2; o.pieces = App.piecesFrom(header, r); return o; }).filter(o => o.name);
@@ -550,10 +566,11 @@ function importFile(file) {
       const withP = rowsNow().filter(o => o.pieces); const show = (withP.length ? withP.slice(0, 2) : []).concat(rowsNow().filter(o => !o.pieces).slice(0, withP.length ? 3 : 5));
       $('#pv', m.el).innerHTML = '<table><thead><tr><th>접수번호</th><th>이름</th><th>생년월일</th><th>편성 부문</th><th>결제</th><th>휴대폰</th><th>곡목</th></tr></thead><tbody>' + show.map(o => '<tr><td>' + esc(o.id) + '</td><td>' + esc(o.name) + '</td><td>' + esc(KC.normBirth(o.birth)) + '</td><td>' + esc(GL(KC.makeGroupKey(D.cfg, o.division, o.category, o.gender))) + '</td><td>' + esc(o.payStatus) + '</td><td>' + esc(App.phone4(o.phone)) + '</td><td style="min-width:260px">' + (o.pieces ? ['R1', 'R2'].map(r => { const l = KC.piecesFor({ pieces: o.pieces }, r); return l.length ? '<div class="small muted">' + esc(rname(r)) + '</div>' + App.piecesHTML(l, { cls: 'sm' }) : ''; }).join('') : '') + '</td></tr>').join('') + '</tbody></table>';
     }
-    pv();
+    pv(); golab();
     $('#go', m.el).addEventListener('click', e => {
       const rows = rowsNow(), mode = $('[name=md]:checked', m.el).value;
       if (!rows.length) { toast('불러올 줄이 없어요', 'bad'); return; }
+      if (mode === 'compare') { m.close(); compareReport(rows); return; }
       const run = () => { busy(e.target, true); call('importParticipants', { rows, mode }).then(r => { m.close(); toast('새로 ' + r.added + '명, 갱신 ' + r.updated + '명' + (r.keptPaid ? ' (입금확인 유지 ' + r.keptPaid + '명)' : ''), 'ok'); refresh(); }).catch(err => { busy(e.target, false); onErr(err); }); };
       if (mode === 'replace') confirmBox('기존 참가자 명단을 모두 지우고 이 파일로 바꿀까요?', '전체 바꾸기', true).then(ok => ok && run()); else run();
     });
@@ -1230,7 +1247,7 @@ function oxDayCard() {
   const ox = KC.roundCfg(D.cfg, 'R1').mode === 'ox';
   return '<div class="card"><h2>날짜별로 한꺼번에</h2><p class="small muted"><b>출석부</b>는 A4 가로로 조마다 한 장. ' + (ox ? '<b>' + esc(rname('R1')) + ' 채점표</b>는 심사위원마다 그날 하루치를 한 장에 60명(왼쪽 1~30 · 오른쪽 31~60) — 맡은 조를 경연순번대로 이어 붙이고, 60명이 넘으면 다음 장으로 넘어가요. 조편성 전이면 명단의 심사일로 1~60 빈 칸이 나와요.' : '') + '</p>' +
     '<div class="row"><select id="oxd" style="width:auto">' + days.map(d => '<option value="' + esc(d) + '">' + esc(fmtDate(d, true)) + '</option>').join('') + '</select>' +
-    '<button id="atd">이 날 출석부 (조마다 한 장)</button><button id="pfd">이 날 연주순서 출석부</button><button id="sld">이 날 추첨번호표 (이어서)</button>' + (ox ? '<button class="pri" id="oxp">이 날 채점표 (심사위원별)</button><button id="oxa">채점표 모든 날</button>' : '') + '</div>' +
+    '<button id="atd">이 날 출석부 (조마다 한 장)</button><button id="pfd">이 날 연주순서 출석부</button><button id="sld">이 날 추첨번호표 (이어서)</button>' + (ox ? '<button class="pri" id="oxp">이 날 채점표 (심사위원별)</button><button id="oxa">채점표 모든 날</button><button id="oxs">채점표 사진으로 넣기</button>' : '') + '</div>' +
     '<div class="row" style="margin-top:8px;flex-wrap:wrap"><span class="small muted">추첨번호표 전체 (모든 조를 빈칸 없이 이어서 한 장에 24개):</span>' + ['R1', 'R2'].filter(r => D.sessions.some(x => x.round === r)).map(r => '<button class="sm" data-sla="' + r + '">' + esc(rname(r)) + ' 전체</button>').join('') + '</div></div>';
 }
 function bindOxDay() {
@@ -1244,13 +1261,14 @@ function bindOxDay() {
   const p = $('#oxp'); if (!p) return;
   p.addEventListener('click', () => printJudgeDays(FM.judgeDayPages(D, { round: 'R1', dates: [$('#oxd').value] })));
   $('#oxa').addEventListener('click', () => printJudgeDays(FM.judgeDayPages(D, { round: 'R1' })));
+  $('#oxs').addEventListener('click', () => scanDialog('R1'));
 }
 function printTab() {
   const ses = D.sessions.slice().sort((a, b) => KC.cmpKo(a.round + a.date + a.startTime, b.round + b.date + b.startTime));
   if (!PSES || !ses.some(s => s.sessionId === PSES)) PSES = ses[0] ? ses[0].sessionId : null;
   view().innerHTML = ses.length ? '<div class="card"><label class="f" for="ps">조 선택</label><select id="ps">' + ses.map(s => '<option value="' + esc(s.sessionId) + '" ' + (s.sessionId === PSES ? 'selected' : '') + '>[' + esc(rname(s.round)) + '] ' + esc(fmtDate(s.date)) + ' ' + esc(s.startTime) + ' · ' + esc(GL(s.groupKey)) + ' ' + esc(s.label) + '</option>').join('') + '</select>' +
     '<div class="grid g2" style="margin-top:16px">' +
-    [['att', '출석부 (편성 순번순)', '추첨 전, 대기실에서 출석 확인용 — 가나다순, 연락처 포함, A4 가로'], ['perf', '연주순서 출석부', '아래에 추첨번호를 넣으면 연주순서대로 — 진행·무대용 (곡목·연락처 포함), A4 가로'], ['songs', '심사위원용 곡목표', '성악 등 — 연주순서별 ①②③ 곡목, 이름 없이'], ['slip', '추첨 번호표 (이 조)', '잘라서 제비뽑기용 — 여러 조를 이어서 뽑으려면 아래 \'날짜별로 한꺼번에\''], ['paper', '종이 채점표 (예비)', '예선: 심사위원마다 그날 하루치 한 장(60칸) · 본선: 심사위원별 1장'], ['rcpt', '접수증 일괄 출력', '한 사람당 한 장 — 현장 재발급·분실 대비'], ['xls', '이 조 명단 엑셀', '연락처 포함 내부용']].map(b => '<button class="scard" data-p="' + b[0] + '" style="display:block;text-align:left;white-space:normal;min-height:84px;padding:14px 16px"><b>' + b[1] + '</b><div class="small muted" style="font-weight:500">' + b[2] + '</div></button>').join('') +
+    [['att', '출석부 (편성 순번순)', '추첨 전, 대기실에서 출석 확인용 — 가나다순, 연락처 포함, A4 가로'], ['perf', '연주순서 출석부', '아래에 추첨번호를 넣으면 연주순서대로 — 진행·무대용 (곡목·연락처 포함), A4 가로'], ['songs', '심사위원용 곡목표', '성악 등 — 연주순서별 ①②③ 곡목, 이름 없이'], ['slip', '추첨 번호표 (이 조)', '잘라서 제비뽑기용 — 여러 조를 이어서 뽑으려면 아래 \'날짜별로 한꺼번에\''], ['paper', '종이 채점표 (예비)', '예선: 심사위원마다 그날 하루치 한 장(60칸) · 본선: 심사위원별 1장 — 표시한 뒤 사진으로 찍어 넣을 수 있어요'], ['rcpt', '접수증 일괄 출력', '한 사람당 한 장 — 현장 재발급·분실 대비'], ['xls', '이 조 명단 엑셀', '연락처 포함 내부용']].map(b => '<button class="scard" data-p="' + b[0] + '" style="display:block;text-align:left;white-space:normal;min-height:84px;padding:14px 16px"><b>' + b[1] + '</b><div class="small muted" style="font-weight:500">' + b[2] + '</div></button>').join('') +
     '</div></div>' + drawCard() + oxDayCard() : '<div class="empty">먼저 조편성을 해 주세요.</div>' + oxDayCard();
   bindOxDay();
   if (!ses.length) return;
@@ -1263,20 +1281,120 @@ function printTab() {
   });
   $$('[data-p]').forEach(b => b.addEventListener('click', () => doPrint(b.dataset.p)));
 }
-// 예선 종이 채점표 — 한 장 = 심사위원 한 명의 하루, 60칸 (왼쪽 1~30번째 · 오른쪽 31~60번째)
+// ===================== 종이 채점표 — 사진으로 읽는 표(OMR) =====================
+// 예선: 심사위원 한 명의 하루 = 한 장(60칸, ○·✕ 칸에 표시) · 본선: 심사위원 × 조 = 한 장(등위 칸에 표시)
+const omrOx = P => ({ key: 'R1|' + (P.judge.judgeId || '') + '|' + P.date + '|' + P.page, kind: 'ox', round: 'R1', title: D.cfg.title + ' — ' + rname('R1') + ' 채점표',
+  sub: [P.groups, fmtDate(P.date, true) + (P.arrive ? ' · ' + P.arrive + ' 도착' : ''), P.count ? P.count + '명' : ''].filter(Boolean).join(' · '),
+  judge: P.judge.name || '', judgeId: P.judge.judgeId || '', date: P.date, page: P.page, pages: P.pages, slots: P.slots,
+  note: '본선 추천 ○, 아니면 ✕ — 무대에 나온 경연순번대로 · ▶ 조가 바뀌는 곳 · 전산 채점이 기본이며 이 표는 예비용' });
+function omrRank(sid) {
+  const rc = KC.roundCfg(D.cfg, 'R2'), out = [];
+  D.sessions.filter(x => x.round === 'R2' && (!sid || x.sessionId === sid)).sort((a, b) => KC.cmpKo(a.date + a.startTime, b.date + b.startTime) || KC.groupKeyCmp(a.groupKey, b.groupKey) || a.no - b.no).forEach(x => {
+    const rg = FM.perfOrders(D, 'R2', x.groupKey).range[x.sessionId] || [1, 0], slots = [];
+    for (let n = rg[0]; n <= rg[1]; n++) slots.push({ no: String(n), gk: x.groupKey, sid: x.sessionId });
+    let js = D.judges.filter(j => j.round === 'R2' && KC.judgeCovers(j, x.groupKey) && (!String(j.dates || '').trim() || String(j.dates).split(/[,\s]+/).includes(x.date))).sort((a, b) => (+a.seat || 99) - (+b.seat || 99));
+    if (!js.length) js = [{ judgeId: '', name: '' }];
+    const pages = Math.max(1, Math.ceil(slots.length / 30));
+    js.forEach(j => { for (let p = 0; p < pages; p++) out.push({ key: 'R2|' + (j.judgeId || '') + '|' + x.sessionId + '|' + (p + 1), kind: 'rank', max: rc.max, round: 'R2', title: D.cfg.title + ' — ' + rname('R2') + ' 채점표',
+      sub: GL(x.groupKey) + ' ' + (x.label || x.no + '조') + ' · ' + fmtDate(x.date, true) + (x.startTime ? ' ' + x.startTime : '') + ' · ' + slots.length + '명', judge: j.name || '', judgeId: j.judgeId || '', page: p + 1, pages, slots: slots.slice(p * 30, (p + 1) * 30),
+      note: '등위 1~' + rc.max + ' (1이 가장 높음) — 무대에 나온 경연순번대로 · 전산 채점이 기본이며 이 표는 예비용' }); });
+  });
+  return out;
+}
+const omrPagesOf = round => round === 'R2' ? omrRank() : FM.judgeDayPages(D, { round: 'R1' }).map(omrOx);
+const pageName = P => (P.judge || '(심사위원 미정)') + ' · ' + (P.round === 'R1' ? fmtDate(P.date, true) : P.sub.split(' · ')[0]) + (P.pages > 1 ? ' · ' + P.page + '/' + P.pages + '장' : '');
+function scanDialog(round) {
+  round = round || ROUND;
+  const rc = KC.roundCfg(D.cfg, round);
+  if (rc.mode !== 'ox' && rc.mode !== 'rank') return toast('사진 채점은 ○✕(예선)·등위(본선) 방식 채점표만 읽을 수 있어요', 'bad');
+  const PAGES = omrPagesOf(round);
+  if (!PAGES.length) return toast(rname(round) + ' 채점표가 아직 없어요 (조편성·심사위원 배정 뒤에 인쇄)', 'bad');
+  const m = modal('<h2>종이 채점표 사진으로 넣기 — ' + esc(rname(round)) + '</h2>' +
+    '<p class="small muted" style="margin-top:-4px">[출석부·인쇄]의 <b>종이 채점표</b>(네 귀퉁이에 검은 네모가 있는 것)를 휴대폰으로 찍어 올리면, 표시한 칸을 읽어요. 종이 전체가 나오게, 그림자·빛 반사 없이 위에서 찍어 주세요. 사진은 이 화면에서 읽고, 저장할 때 근거로 드라이브에 보관해요.</p>' +
+    '<div class="row" style="gap:10px;flex-wrap:wrap"><label class="btn pri" style="cursor:pointer">사진 고르기·찍기 (여러 장)<input type="file" id="scf" accept="image/*" multiple hidden></label>' +
+    '<label class="inline"><input type="checkbox" id="scsub" checked> 넣은 조는 그 심사위원 ‘제출’로 표시</label></div><div id="scl" style="margin-top:12px"></div>' +
+    '<div class="row end" style="margin-top:10px"><button data-close>닫기</button></div>', { wide: true, onClose: () => refresh() });
+  m.el.classList.add('xwide');
+  $('#scf', m.el).addEventListener('change', e => { Array.from(e.target.files).forEach(f => addSheet(f)); e.target.value = ''; });
+  const res = D.results[round] || {};
+  const who = slot => { const g = slot && slot.gk && res[slot.gk]; const r = g && g.rows.find(x => x.perfOrder === +slot.no); return r ? { g, r } : null; };
+  const curVal = (g, r, jid) => { const i = g.judges.findIndex(j => j.judgeId === jid); return i >= 0 && r.values[i] != null ? String(r.values[i]) : ''; };
+  const show = v => v === '' ? '' : rc.mode === 'ox' ? (v === '1' ? '○' : '✕') : v + '위';
+  function addSheet(file, forced) {
+    const card = document.createElement('div'); card.className = 'card'; card.style.margin = '0 0 12px'; card.innerHTML = '<b>' + esc(file.name) + '</b> <span class="muted small">읽는 중…</span>';
+    $('#scl', m.el).appendChild(card);
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onerror = () => { card.innerHTML = '<b>' + esc(file.name) + '</b> <span class="badge bad">사진을 열 수 없어요 (JPG·PNG로 다시)</span>'; };
+    img.onload = () => setTimeout(() => {
+      let R; try { R = OMR.read(img, PAGES, { page: forced }); } catch (e) { R = { ok: false, error: '읽다가 문제가 생겼어요: ' + e.message }; }
+      URL.revokeObjectURL(url);
+      if (!R.ok) {
+        card.innerHTML = '<div class="row"><b>' + esc(file.name) + '</b><span class="badge bad">못 읽음</span><span class="sp"></span><button class="sm ghost" data-x>지우기</button></div><p class="small" style="color:var(--bad)">' + esc(R.error) + '</p>' +
+          (R.needPage ? '<div class="row" style="gap:8px"><select id="pgsel" style="max-width:420px">' + PAGES.map((P, i) => '<option value="' + i + '">' + esc(pageName(P)) + '</option>').join('') + '</select><button class="sm" data-pk>이 장으로 읽기</button></div>' : '') +
+          (R.canvas ? '<div style="max-width:420px;margin-top:8px"></div>' : '');
+        if (R.canvas) { R.canvas.style.width = '100%'; card.lastChild.appendChild(R.canvas); }
+        $('[data-x]', card).addEventListener('click', () => card.remove());
+        const pk = $('[data-pk]', card); if (pk) pk.addEventListener('click', () => { card.remove(); addSheet(file, PAGES[+$('#pgsel', card).value]); });
+        return;
+      }
+      draw(card, file, R);
+    }, 30);
+    img.src = url;
+  }
+  function draw(card, file, R) {
+    const P = R.page, judges = D.judges.filter(j => j.round === round);
+    const opts = rc.mode === 'ox' ? [['', '빈칸'], ['1', '○ 추천'], ['0', '✕']] : [['', '빈칸']].concat(Array.from({ length: rc.max }, (_, k) => [String(k + 1), (k + 1) + '위']));
+    const rows = R.rows.map(r => { const w = who(r.slot), val = r.pick < 0 ? '' : rc.mode === 'ox' ? (r.pick === 0 ? '1' : '0') : String(r.pick + 1); return Object.assign(r, { w, val }); });
+    let JID = P.judgeId;
+    const cnt = () => { const c = {}; $$('select[data-v]', card).forEach(s => { c[s.value] = (c[s.value] || 0) + 1; }); return c; };
+    const sum = () => { const c = cnt(), parts = rc.mode === 'ox' ? ['○ ' + (c['1'] || 0) + '명', '✕ ' + (c['0'] || 0) + '명'] : opts.slice(1).map(o => o[1] + ' ' + (c[o[0]] || 0)); return parts.join(' · ') + (c[''] ? ' · 빈칸 ' + c[''] : ''); };
+    const stLab = { multi: '두 칸에 표시 — 사진 확인', weak: '표시가 흐림 — 사진 확인', empty: '빈칸', diff: '전산 값과 다름' };
+    card.innerHTML = '<div class="row"><b>' + esc(pageName(P)) + '</b>' + (R.matched ? '<span class="badge ok">읽기용 표시로 찾음</span>' : '<span class="badge warn">직접 고른 장</span>') +
+      '<span class="small muted">' + esc(file.name) + '</span><span class="sp"></span><button class="sm ghost" data-x>지우기</button></div>' +
+      (R.lowInk ? '<div class="note warn small" style="margin:6px 0">빈칸으로 읽힌 줄이 많아요. 표시가 연하거나(연필) 사진이 흐릴 수 있어요 — 더 밝은 곳에서 가까이 다시 찍거나, 사진을 보고 직접 골라 주세요.</div>' : '') +
+      (JID ? '' : '<div class="row" style="gap:8px;margin:6px 0"><b class="small">심사위원</b><select id="jsel">' + '<option value="">고르기</option>' + judges.map(j => '<option value="' + esc(j.judgeId) + '">' + esc(j.name) + '</option>').join('') + '</select></div>') +
+      '<div class="scanv"><div class="cvw"></div><div><div class="note small" style="margin:0 0 8px" id="ssum"></div>' +
+      '<div class="scroll" style="max-height:60vh"><table class="scant small"><thead><tr><th>경연순번</th><th>이름</th><th>사진에서 읽음</th><th>전산</th><th></th></tr></thead><tbody>' +
+      rows.map((r, k) => '<tr data-k="' + k + '"><td class="c"><b>' + esc(r.no) + '</b></td><td>' + (r.w ? '<b>' + esc(r.w.r.name) + '</b> <span class="muted small">' + esc(GL(r.slot.gk) + ' ' + ((D.sessions.find(x => x.sessionId === r.w.r.sessionId) || {}).label || '')) + '</span>' + (r.w.r.attend === 'N' ? ' <span class="badge">불참</span>' : '') : '<span class="muted">추첨번호 미입력 — 누군지 몰라요</span>') + '</td>' +
+        '<td><select data-v="' + k + '"' + (r.w ? '' : ' disabled') + '>' + opts.map(o => '<option value="' + o[0] + '"' + (o[0] === r.val ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></td><td class="cur"></td><td class="small st"></td></tr>').join('') +
+      '</tbody></table></div><div class="row" style="margin-top:10px;gap:10px;flex-wrap:wrap"><label class="inline small" id="owl" hidden><input type="checkbox" id="ow"> 전산 값과 다른 칸은 종이 값으로 바꾸기</label><span class="sp"></span><button class="pri" id="ssave">이 장 저장</button></div></div></div>';
+    R.canvas.style.width = '100%'; $('.cvw', card).appendChild(R.canvas);
+    $('[data-x]', card).addEventListener('click', () => card.remove());
+    const refresh1 = () => {
+      let diff = 0;
+      rows.forEach((r, k) => {
+        const tr = $('tr[data-k="' + k + '"]', card), v = $('select[data-v="' + k + '"]', card).value, cv = r.w && JID ? curVal(r.w.g, r.w.r, JID) : '';
+        const isDiff = cv !== '' && v !== '' && cv !== v; if (isDiff) diff++;
+        $('.cur', tr).textContent = show(cv);
+        const st = isDiff ? 'diff' : v === '' && r.w ? 'empty' : r.state === 'multi' || r.state === 'weak' ? r.state : '';
+        tr.className = st ? 'st-' + st : ''; $('.st', tr).textContent = st ? stLab[st] : '';
+      });
+      $('#ssum', card).innerHTML = '<b>읽은 결과</b> ' + esc(sum()) + (rc.mode === 'ox' ? ' — 심사위원이 적은 <b>○ 합계</b>와 같은지 꼭 확인해 주세요.' : '') + (rows.some(r => r.state === 'multi' || r.state === 'weak') ? '<br>주황색 줄은 사진을 보고 직접 골라 주세요.' : '');
+      $('#owl', card).hidden = !diff; if (diff) $('#owl', card).lastChild.textContent = ' 전산 값과 다른 ' + diff + '칸은 종이 값으로 바꾸기 (안 고르면 전산 값 유지)';
+    };
+    $$('select[data-v]', card).forEach(s => s.addEventListener('change', refresh1));
+    const js = $('#jsel', card); if (js) js.addEventListener('change', () => { JID = js.value; refresh1(); });
+    refresh1();
+    $('#ssave', card).addEventListener('click', e => {
+      if (!JID) return toast('심사위원을 골라 주세요', 'bad');
+      const list = rows.map((r, k) => r.w ? { pid: r.w.r.pid, value: $('select[data-v="' + k + '"]', card).value } : null).filter(x => x && x.value !== '');
+      if (!list.length) return toast('넣을 값이 없어요', 'bad');
+      const unsure = rows.filter((r, k) => r.state === 'multi' || r.state === 'weak').length;
+      const go = () => {
+        busy(e.target, true);
+        App.fileToData(file).then(d => call('gas.paperPhoto', { b64: d.b64, mime: d.mime, name: pageName(P) }).then(x => x.ref).catch(() => ''))
+          .then(ref => call('paperScores', { round, judgeId: JID, key: P.key, ref, rows: list, overwrite: $('#ow', card).checked, submit: $('#scsub', m.el).checked, by: D.me && D.me.name }))
+          .then(o => { card.querySelector('.row').insertAdjacentHTML('beforeend', ''); $('#ssave', card).outerHTML = '<span class="badge ok">저장함 — 새로 ' + o.saved + ' · 같음 ' + o.same + (o.kept ? ' · 전산 값 유지 ' + o.kept : '') + '</span>'; toast('저장했어요', 'ok'); })
+          .catch(err => { busy(e.target, false); onErr(err); });
+      };
+      if (unsure) confirmBox('주황색(애매한) 줄이 ' + unsure + '개 있어요. 사진을 보고 값을 확인했나요?', '확인했어요, 저장').then(ok => ok && go()); else go();
+    });
+  }
+}
+// 예선 종이 채점표 — 한 장 = 심사위원 한 명의 하루, 60칸 (왼쪽 1~30번째 · 오른쪽 31~60번째). 사진으로 찍어 넣을 수 있는 표
 function printJudgeDays(pages) {
   if (!pages.length) { toast('이 날 맡은 심사위원이 없어요. 심사위원 탭의 담당 부문·날짜를 확인해 주세요.', 'bad'); return; }
-  const T = esc(D.cfg.title), R = esc(rname('R1'));
-  const col = sl => '<table class="ox"><thead><tr><th style="width:15mm">경연<br>순번</th><th style="width:19mm">판정<br>(○·✕)</th><th>메모</th></tr></thead><tbody>' +
-    sl.map(x => '<tr><td class="c"><b>' + esc(x.no || '') + '</b></td><td></td><td class="mk">' + esc(x.mark || '') + '</td></tr>').join('') + '</tbody></table>';
-  const html = pages.map(P => {
-    const sl = P.slots.slice(); while (sl.length < 60) sl.push({});
-    return '<div class="pg pr jsh"><h1>' + T + ' — ' + R + ' 채점표</h1><div class="meta"><span>' + esc(P.groups) + '</span><span>' + esc(fmtDate(P.date, true)) + (P.arrive ? ' · ' + esc(P.arrive) + ' 도착' : '') + '</span><span>' + (P.count ? P.count + '명' : '조편성 전') + (P.pages > 1 ? ' · ' + P.page + '/' + P.pages + '쪽' : '') + '</span></div>' +
-      '<div class="jn"><span>심사위원 <b>' + esc(P.judge.name || '') + '</b></span><span>서명 ____________________</span></div>' +
-      '<div class="two">' + col(sl.slice(0, 30)) + col(sl.slice(30, 60)) + '</div>' +
-      '<p class="nt">본선 추천 ○, 아니면 ✕ — 무대에 나온 경연순번대로 적어 주세요. ▶ 표시는 조가 바뀌는 곳이에요. 전산 채점이 기본이며 이 표는 예비용입니다.</p></div>';
-  }).join('');
-  App.printHTML(html);
+  App.printHTML(pages.map(P => OMR.pageHTML(omrOx(P))).join(''));
 }
 // 출석부 — A4 가로(여백 2cm → 쓸 곳 257×170mm), 조마다 한 장. 줄 높이는 인원에 맞춰, 20명 넘으면 글씨를 조금 줄여 한 장에
 // 늦은 참가자에게 바로 연락할 수 있게 본인·보호자 휴대폰을 함께 (보호자 번호가 본인과 같으면 한 번만)
@@ -1407,6 +1525,7 @@ function doPrint(kind) {
     const mode = KC.roundCfg(D.cfg, s.round).mode;
     // 예선(O/X): 심사위원마다 그날 맡은 조 전체를 한 장에 60칸으로
     if (mode === 'ox') { printJudgeDays(FM.judgeDayPages(D, { round: s.round, dates: [s.date], groupKey: s.groupKey })); return; }
+    if (mode === 'rank') { App.printHTML(omrRank(s.sessionId).map(OMR.pageHTML).join('')); return; }
     const judges = D.judges.filter(j => j.round === s.round && KC.judgeCovers(j, s.groupKey)).sort((a, b) => (+a.seat) - (+b.seat));
     const pages = (judges.length ? judges : [{ name: '' }]).map(j => '<div class="pg pr">' + head('채점표') + '<p>심사위원: <b>' + esc(j.name) + '</b> ' + (mode === 'ox' ? '— 본선 추천 ○, 아니면 ✕' : mode === 'rank' ? '— 등위 1~' + esc(D.cfg.r2Max || 5) + ' (1이 가장 높음)' : '— 점수') + '</p><table><thead><tr><th style="width:20mm">연주순서</th>' + (withP ? '<th>곡목</th>' : '') + '<th style="width:' + (withP ? 18 : 30) + 'mm">' + (mode === 'ox' ? '○ / ✕' : '등위') + '</th>' + (s.round === 'R2' ? '<th>심사평</th>' : '<th>메모</th>') + '</tr></thead><tbody>' + byPerf.map(e => '<tr style="height:' + (s.round === 'R2' ? Math.max(9, Math.min(22, 190 / Math.max(byPerf.length, 1))).toFixed(1) : 9) + 'mm"><td class="c"><b>' + (e.perf != null ? e.perf : '순번 ' + e.seq) + '</b></td>' + (withP ? '<td style="width:72mm">' + App.piecesHTML(KC.piecesFor(e.p, s.round)) + '</td>' : '') + '<td></td><td></td></tr>').join('') + '</tbody></table><p style="text-align:right;margin-top:6mm">서명 ____________________</p></div>').join('');
     App.printHTML(pages);
@@ -1426,6 +1545,100 @@ const jDiv = j => String(j.groups || '').split(/[|,\s]/)[0] || '전체';
 const mdk = d => { const m = /(\d{2})-(\d{2})$/.exec(d); return m ? (+m[1]) + '/' + (+m[2]) : d; };
 const manw = n => n % 10000 === 0 ? (n / 10000) + '만' : nf(n);
 function judgeDays(j) { const info = KC.parseDayInfo(j.dayInfo); return jDates(j).map(d => { const x = info[d] || {}; return { date: d, shift: x.shift || '', arrive: x.arrive || '', fee: KC.judgeDayFee(D.cfg, j.round, d, x.shift, x.fee) }; }); }
+// ===================== 점검 — 모든 사람이 다 들어갔는지 · 정보에 오류가 없는지 여러 번 맞춰 보기 =====================
+let CHK_ROUND = 'R1', CHK_LV = '';
+const CHK_LOG = () => { try { const L = JSON.parse(D.cfg.checkLog || '[]'); return Array.isArray(L) ? L : []; } catch (e) { return []; } };
+const CHK_CAT = { 편성: '조 편성 (빠짐·겹침)', 추첨: '추첨번호 · 연주순서', 조: '조 · 순번', 시간: '시간', 심사위원: '심사위원', 정보: '참가자 정보' };
+const LVL = { bad: ['bad', '꼭 고칠 것'], warn: ['warn', '확인할 것'], info: ['', '참고'] };
+function checkTab() {
+  const hasR2 = D.sessions.some(s => s.round === 'R2');
+  if (!hasR2) CHK_ROUND = 'R1';
+  const R = KCHK.run(D, { round: CHK_ROUND }), T = R.total, LOG = CHK_LOG().filter(x => x.round === CHK_ROUND).reverse();
+  const r2 = CHK_ROUND === 'R2';
+  const cell = (v, cls) => '<td class="n ' + (cls || '') + '">' + (v ? nf(v) : v === 0 ? '0' : '') + '</td>';
+  const rowHTML = (r, foot) => '<tr class="' + (foot ? 'tot' : r.ok ? '' : 'nok') + '"><td>' + (foot ? '<b>합계</b>' : esc(r.label)) + '</td>' +
+    (r2 ? cell(r.r1pass) : cell(r.applied) + cell(r.cancel, 'muted') + cell(r.unpaid, 'muted')) +
+    cell(r.target) + cell(r.placed) + '<td class="n">' + (foot ? '' : r.diff == null ? '<span class="muted">편성 전</span>' : r.diff ? '<b class="bd">' + (r.diff > 0 ? r.diff + '명 빠짐' : (-r.diff) + '명 많음') + '</b>' : '0') + '</td>' +
+    cell(r.extra || '', r.extra ? 'bd' : '') + cell(r.dup || '', r.dup ? 'bd' : '') + cell(r.sessions) +
+    '<td class="c">' + (foot ? '' : r.ok ? '<span class="badge ok">맞음</span>' : r.diff == null ? '<span class="badge">편성 전</span>' : '<span class="badge bad">안 맞음</span>') + '</td></tr>';
+  const head = '<tr><th>부문</th>' + (r2 ? '<th class="n">예선 합격</th>' : '<th class="n">신청</th><th class="n">취소·환불</th><th class="n">입금 전</th>') + '<th class="n">편성 대상</th><th class="n">조에 들어감</th><th class="n">차이</th><th class="n" title="취소·미입금·다른 부문인데 조에 있는 사람">대상 밖</th><th class="n" title="두 조 이상에 들어간 사람">겹침</th><th class="n">조 수</th><th class="c">상태</th></tr>';
+  const iss = R.issues.filter(x => !CHK_LV || x.lv === CHK_LV);
+  const cats = Object.keys(CHK_CAT).filter(c => iss.some(x => x.cat === c));
+  const allOk = R.rows.length && R.rows.every(r => r.ok) && !R.counts.bad;
+  view().innerHTML =
+    '<div class="card"><div class="row"><h2 style="margin:0">명단 점검</h2>' +
+      (hasR2 ? '<div class="seg" style="margin-left:8px">' + ['R1', 'R2'].map(r => '<button data-cr="' + r + '" class="' + (CHK_ROUND === r ? 'on' : '') + '">' + esc(rname(r)) + '</button>').join('') + '</div>' : '') +
+      '<span class="sp"></span><button id="cre">다시 점검</button><label class="btn" style="cursor:pointer">원본 신청자 엑셀과 대조<input type="file" id="cfile" accept=".xlsx,.xls,.csv" hidden></label><button id="cpr">점검표 인쇄</button><button id="cxl">점검표 엑셀</button></div>' +
+      '<p class="small muted" style="margin:6px 0 10px">조편성·추첨·시간표·심사위원·참가자 정보를 지금 자료로 한 번에 맞춰 봐요. 문제가 있으면 고치고 [다시 점검] — 문제가 없어질 때까지, 사람을 바꿔 가며 여러 번 확인하고 아래에 <b>점검 완료</b>를 남겨 주세요.</p>' +
+      '<div class="grid g3" style="gap:10px">' +
+        ['bad', 'warn', 'info'].map(lv => '<button class="kpi chkk ' + (lv === 'bad' && R.counts.bad ? 'bd' : lv === 'warn' && R.counts.warn ? 'wn' : '') + (CHK_LV === lv ? ' on' : '') + '" data-lv="' + lv + '"><b>' + R.counts[lv] + '</b><span>' + LVL[lv][1] + '</span></button>').join('') + '</div>' +
+      (allOk ? '<div class="note ok" style="margin-top:12px"><b>모든 부문의 숫자가 맞고, 꼭 고칠 것이 없어요.</b> ' + (R.counts.warn ? '확인할 것 ' + R.counts.warn + '건만 한 번 훑어보세요.' : '') + '</div>' : '') +
+    '</div>' +
+    '<div class="card"><h2>부문별 인원 맞추기 — ' + esc(rname(CHK_ROUND)) + '</h2><p class="small muted" style="margin-top:-6px">' + (r2 ? '편성 대상 = 예선 합격 중 취소·환불 아닌 사람.' : '편성 대상 = 신청 − 취소·환불 − 입금 전.') + ' <b>조에 들어감</b>이 대상과 같고 대상 밖·겹침이 없어야 ‘맞음’이에요.</p>' +
+      (R.rows.length ? '<div class="scroll"><table class="chkt"><thead>' + head + '</thead><tbody>' + R.rows.map(r => rowHTML(r)).join('') + rowHTML(T, true) + '</tbody></table></div>' : '<div class="empty">참가자가 없어요.</div>') + '</div>' +
+    '<div class="card"><div class="row"><h2 style="margin:0">점검 항목</h2><span class="sp"></span>' + (CHK_LV ? '<button class="sm ghost" data-lv="">전체 보기</button>' : '') + '</div>' +
+      (iss.length ? cats.map(c => { const L = iss.filter(x => x.cat === c); return '<details class="chkg" ' + (L.some(x => x.lv !== 'info') ? 'open' : '') + '><summary><b>' + esc(CHK_CAT[c]) + '</b> <span class="muted small">' + L.length + '건</span>' +
+        ['bad', 'warn'].map(lv => { const n = L.filter(x => x.lv === lv).length; return n ? ' <span class="badge ' + LVL[lv][0] + '">' + LVL[lv][1] + ' ' + n + '</span>' : ''; }).join('') + '</summary><ul class="chkl">' +
+        L.slice(0, 300).map(x => '<li class="' + x.lv + '"><span class="dot"></span><span class="tx">' + esc(x.text) + '</span>' + (x.pid && D.participants.some(p => p.id === x.pid) ? '<button class="sm ghost" data-cp="' + esc(x.pid) + '">정보</button>' : '') + (x.sid || (x.gk && x.cat !== '정보') ? '<button class="sm ghost" data-cs="1">조편성</button>' : '') + (x.cat === '심사위원' ? '<button class="sm ghost" data-cj="1">심사위원</button>' : '') + '</li>').join('') +
+        (L.length > 300 ? '<li class="muted small">… ' + (L.length - 300) + '건 더 (엑셀로 받아 보세요)</li>' : '') + '</ul></details>'; }).join('') : '<div class="empty">' + (CHK_LV ? '이 단계 항목이 없어요.' : '점검할 것이 없어요.') + '</div>') + '</div>' +
+    '<div class="card"><h2>점검 기록 — ' + esc(rname(CHK_ROUND)) + '</h2><p class="small muted" style="margin-top:-6px">한 사람이 고치고, <b>다른 사람이 다시 점검</b>하는 식으로 2~3번 돌려 주세요. 누가 언제 했는지, 그때 남은 문제 수가 남아요.</p>' +
+      (LOG.length ? '<div class="scroll"><table class="small"><thead><tr><th>차수</th><th>언제</th><th>점검한 사람</th><th class="n">대상 / 편성</th><th class="n">꼭 고칠 것</th><th class="n">확인할 것</th><th>메모</th></tr></thead><tbody>' +
+        LOG.map(x => '<tr><td><b>' + x.no + '차</b></td><td>' + esc(String(x.time || '').slice(5, 16)) + '</td><td>' + esc(x.by) + '</td><td class="n">' + nf(x.total) + ' / ' + nf(x.placed) + '</td><td class="n">' + (x.bad ? '<b class="bd">' + x.bad + '</b>' : '0') + '</td><td class="n">' + x.warn + '</td><td>' + esc(x.note || '') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty" style="padding:14px">아직 점검 기록이 없어요.</div>') +
+      '<div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><input id="cby" placeholder="점검한 사람" value="' + esc(D.me && D.me.name || '') + '" style="max-width:160px"><input id="cnote" placeholder="메모 (예: 출력 전 최종 확인, 확인할 것 3건은 문제 없음)" style="flex:1;min-width:220px"><button class="pri" id="csave">' + (LOG.length + 1) + '차 점검 완료로 남기기</button></div></div>';
+  $$('[data-cr]').forEach(b => b.addEventListener('click', () => { CHK_ROUND = b.dataset.cr; checkTab(); }));
+  $$('[data-lv]').forEach(b => b.addEventListener('click', () => { CHK_LV = CHK_LV === b.dataset.lv ? '' : b.dataset.lv; checkTab(); }));
+  $('#cre').addEventListener('click', () => refresh().then(() => toast('지금 자료로 다시 점검했어요', 'ok')));
+  $$('[data-cp]').forEach(b => b.addEventListener('click', () => editPerson(D.participants.find(p => p.id === b.dataset.cp))));
+  $$('[data-cs]').forEach(b => b.addEventListener('click', () => { TAB = 'sched'; location.hash = TAB; shell(); window.scrollTo(0, 0); }));
+  $$('[data-cj]').forEach(b => b.addEventListener('click', () => { TAB = 'judges'; location.hash = TAB; shell(); window.scrollTo(0, 0); }));
+  $('#cfile').addEventListener('change', e => { if (e.target.files[0]) importFile(e.target.files[0], { compare: true }); e.target.value = ''; });
+  $('#cpr').addEventListener('click', () => App.printHTML(checkPrintHTML(R)));
+  $('#cxl').addEventListener('click', () => checkExcel(R));
+  $('#csave').addEventListener('click', e => {
+    const by = $('#cby').value.trim(); if (!by) { toast('점검한 사람 이름을 적어 주세요', 'bad'); $('#cby').focus(); return; }
+    const go = () => { busy(e.target, true); call('saveCheck', { round: CHK_ROUND, by, note: $('#cnote').value.trim(), bad: R.counts.bad, warn: R.counts.warn, info: R.counts.info, total: T.target, placed: T.placed }).then(o => { toast(o.no + '차 점검을 남겼어요', 'ok'); refresh(); }).catch(onErr); };
+    if (R.counts.bad) confirmBox('꼭 고칠 것이 ' + R.counts.bad + '건 남아 있어요. 그래도 이 상태로 점검 기록을 남길까요?', '남기기').then(ok => ok && go()); else go();
+  });
+}
+function checkPrintHTML(R) {
+  const r2 = R.round === 'R2', now = new Date(), ts = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0') + ' ' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const row = (r, f) => '<tr' + (f ? ' class="tot"' : '') + '><td>' + (f ? '합계' : esc(r.label)) + '</td>' + (r2 ? '<td class="n">' + (r.r1pass || 0) + '</td>' : '<td class="n">' + r.applied + '</td><td class="n">' + r.cancel + '</td><td class="n">' + r.unpaid + '</td>') + '<td class="n">' + r.target + '</td><td class="n">' + r.placed + '</td><td class="n">' + (f ? '' : r.diff == null ? '편성 전' : r.diff) + '</td><td class="n">' + (r.extra || '') + '</td><td class="n">' + (r.dup || '') + '</td><td class="c">' + (f ? '' : r.ok ? '○' : r.diff == null ? '–' : '✕') + '</td><td></td></tr>';
+  const items = R.issues.filter(x => x.lv !== 'info');
+  return '<div class="pg pr chkp"><h1>' + esc(D.cfg.title) + ' — ' + esc(rname(R.round)) + ' 명단 점검표</h1><div class="meta"><span>' + esc(ts) + ' 기준</span><span>꼭 고칠 것 ' + R.counts.bad + ' · 확인할 것 ' + R.counts.warn + ' · 참고 ' + R.counts.info + '</span></div>' +
+    '<table><thead><tr><th>부문</th>' + (r2 ? '<th>예선 합격</th>' : '<th>신청</th><th>취소·환불</th><th>입금 전</th>') + '<th>대상</th><th>조에 들어감</th><th>차이</th><th>대상 밖</th><th>겹침</th><th>맞음</th><th style="width:16mm">확인</th></tr></thead><tbody>' + R.rows.map(r => row(r)).join('') + row(R.total, true) + '</tbody></table>' +
+    '<h2>점검 항목 (참고 제외 ' + items.length + '건)</h2>' + (items.length ? '<table class="it"><thead><tr><th style="width:9mm">#</th><th style="width:22mm">구분</th><th>내용</th><th style="width:16mm">확인</th></tr></thead><tbody>' + items.map((x, i) => '<tr><td class="c">' + (i + 1) + '</td><td>' + (x.lv === 'bad' ? '<b>고칠 것</b>' : '확인') + ' · ' + esc(x.cat) + '</td><td>' + esc(x.text) + '</td><td></td></tr>').join('') + '</tbody></table>' : '<p>문제 없음</p>') +
+    '<div class="sign"><span>점검자 ____________ (서명)</span><span>확인자 ____________ (서명)</span></div></div>';
+}
+function checkExcel(R) {
+  const r2 = R.round === 'R2';
+  const h = ['부문'].concat(r2 ? ['예선 합격'] : ['신청', '취소·환불', '입금 전']).concat(['편성 대상', '조에 들어감', '차이', '대상 밖', '겹침', '조 수', '상태']);
+  const line = r => [r.label || '합계'].concat(r2 ? [r.r1pass || 0] : [r.applied, r.cancel, r.unpaid]).concat([r.target, r.placed, r.diff == null ? (r.label ? '편성 전' : '') : r.diff, r.extra || 0, r.dup || 0, r.sessions, r.label ? (r.ok ? '맞음' : r.diff == null ? '편성 전' : '안 맞음') : '']);
+  App.writeXlsx([{ name: '부문별 인원', rows: [[D.cfg.title + ' ' + rname(R.round) + ' 명단 점검']].concat([h]).concat(R.rows.map(line)).concat([line(Object.assign({}, R.total, { label: '' }))]) },
+    { name: '점검 항목', rows: [['단계', '분류', '내용', '접수번호']].concat(R.issues.map(x => [LVL[x.lv][1], x.cat, x.text, x.pid || ''])) }], rname(R.round) + '_명단점검_' + App.today() + '.xlsx');
+}
+// 원본 신청자 파일과 지금 명단 비교 (저장 안 함)
+function compareReport(rows) {
+  const F = KCHK.diffFile(D, rows, D.cfg), lab = k => ({ name: '이름', birth: '생년월일', groupKey: '편성 부문', phone: '휴대폰', guardianPhone: '보호자 휴대폰', school: '학교', grade: '학년', state: '상태' })[k] || k;
+  const sv = (k, v) => k === 'groupKey' ? GL(v) : k === 'phone' || k === 'guardianPhone' ? App.fmtPhone(v) : v;
+  const gdiff = F.byGroup.filter(g => g.file !== g.sys);
+  const ok = !F.onlyFile.length && !F.onlySys.length && !F.changed.length && !F.dupIds.length;
+  const m = modal('<h2>원본 신청자 파일과 대조</h2><p class="small muted">저장하지 않고 비교만 했어요. 파일 ' + nf(F.fileCount) + '줄 · 지금 명단 ' + nf(F.sysCount) + '명 · 같음 ' + nf(F.same) + '명</p>' +
+    (ok ? '<div class="note ok"><b>파일과 지금 명단이 똑같아요.</b> 빠진 사람도, 바뀐 정보도 없어요.</div>' : '') +
+    (F.dupIds.length ? '<div class="note bad small">파일 안에서 접수번호가 겹쳐요: ' + esc(F.dupIds.join(', ')) + '</div>' : '') +
+    '<h3>부문별 유효 인원 (취소·환불 제외)</h3><div class="scroll"><table class="small"><thead><tr><th>부문</th><th class="n">파일</th><th class="n">지금 명단</th><th class="n">차이</th></tr></thead><tbody>' +
+      F.byGroup.map(g => '<tr class="' + (g.file !== g.sys ? 'nok' : '') + '"><td>' + esc(g.label) + '</td><td class="n">' + g.file + '</td><td class="n">' + g.sys + '</td><td class="n">' + (g.file - g.sys ? '<b class="bd">' + (g.file - g.sys > 0 ? '+' : '') + (g.file - g.sys) + '</b>' : '0') + '</td></tr>').join('') + '</tbody></table></div>' +
+    (gdiff.length ? '' : '<p class="small muted">부문별 인원은 모두 같아요.</p>') +
+    (F.onlyFile.length ? '<h3>파일에만 있는 사람 ' + F.onlyFile.length + '명 <span class="small muted">— 아직 불러오지 않은 새 신청일 수 있어요</span></h3><div class="scroll"><table class="small"><tbody>' + F.onlyFile.map(x => '<tr><td>' + esc(x.id) + '</td><td><b>' + esc(x.name) + '</b></td><td>' + esc(x.birth) + '</td><td>' + esc(GL(x.groupKey)) + '</td><td>' + esc(x.state) + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+    (F.onlySys.length ? '<h3>지금 명단에만 있는 사람 ' + F.onlySys.length + '명 <span class="small muted">— 직접 추가했거나, 파일에서 빠진 사람</span></h3><div class="scroll"><table class="small"><tbody>' + F.onlySys.map(p => '<tr><td>' + esc(p.id) + '</td><td><b>' + esc(p.name) + '</b></td><td>' + esc(fmtBirth(p.birth)) + '</td><td>' + esc(GL(p.groupKey)) + '</td><td>' + (isActive(p) ? '유효' : '취소·환불') + '</td></tr>').join('') + '</tbody></table></div>' : '') +
+    (F.changed.length ? '<h3>정보가 다른 사람 ' + F.changed.length + '명</h3><div class="scroll" style="max-height:340px"><table class="small"><thead><tr><th>접수번호</th><th>이름</th><th>항목</th><th>파일</th><th>지금 명단</th></tr></thead><tbody>' +
+      F.changed.map(c => c.diffs.map((d, i) => '<tr>' + (i ? '<td></td><td></td>' : '<td>' + esc(c.id) + '</td><td><b>' + esc(c.name) + '</b></td>') + '<td>' + esc(lab(d.field)) + '</td><td>' + esc(sv(d.field, d.file) || '(비어 있음)') + '</td><td>' + esc(sv(d.field, d.sys) || '(비어 있음)') + '</td></tr>').join('')).join('') + '</tbody></table></div><p class="small muted">현장·전화로 고친 정보면 지금 명단이 맞아요(참가자 › 수정 기록에서 확인). 파일 쪽이 맞으면 [신청자 엑셀 불러오기]로 합치면 돼요.</p>' : '') +
+    '<div class="row end" style="margin-top:12px">' + (ok ? '' : '<button id="cdx">대조 결과 엑셀</button>') + '<button class="pri" data-close>닫기</button></div>', { wide: true });
+  const x = $('#cdx', m.el); if (x) x.addEventListener('click', () => App.writeXlsx([
+    { name: '부문별', rows: [['부문', '파일', '지금 명단', '차이']].concat(F.byGroup.map(g => [g.label, g.file, g.sys, g.file - g.sys])) },
+    { name: '파일에만', rows: [['접수번호', '이름', '생년월일', '편성 부문', '상태']].concat(F.onlyFile.map(x => [x.id, x.name, x.birth, GL(x.groupKey), x.state])) },
+    { name: '명단에만', rows: [['접수번호', '이름', '생년월일', '편성 부문', '상태']].concat(F.onlySys.map(p => [p.id, p.name, p.birth, GL(p.groupKey), isActive(p) ? '유효' : '취소·환불'])) },
+    { name: '다른 정보', rows: [['접수번호', '이름', '항목', '파일', '지금 명단']].concat([].concat.apply([], F.changed.map(c => c.diffs.map(d => [c.id, c.name, lab(d.field), sv(d.field, d.file), sv(d.field, d.sys)])))) }], '원본대조_' + App.today() + '.xlsx'));
+}
 function judges() {
   if (!JDRAFT) JDRAFT = D.judges.map(j => Object.assign({}, j)).sort((a, b) => KC.cmpKo(a.round, b.round) || KC.groupKeyCmp(jDiv(a), jDiv(b)) || (+a.seat || 99) - (+b.seat || 99) || KC.cmpKo(a.name, b.name));
   const divs = [...new Set(D.groupKeys.map(k => k.split('|')[0]))];
@@ -1552,11 +1765,12 @@ function results() {
   const R = D.results[ROUND] || {}, keys = Object.keys(R);
   if (!RES_GROUP || !R[RES_GROUP]) RES_GROUP = keys[0] || null;
   const pubKey = ROUND === 'R1' ? 'publishR1Result' : 'publishR2Result';
-  view().innerHTML = '<div class="row" style="margin-bottom:14px"><div class="seg"><button data-r="R1" class="' + (ROUND === 'R1' ? 'on' : '') + '">' + esc(rname('R1')) + '</button><button data-r="R2" class="' + (ROUND === 'R2' ? 'on' : '') + '">' + esc(rname('R2')) + '</button></div><span class="sp"></span>' +
+  view().innerHTML = '<div class="row" style="margin-bottom:14px"><div class="seg"><button data-r="R1" class="' + (ROUND === 'R1' ? 'on' : '') + '">' + esc(rname('R1')) + '</button><button data-r="R2" class="' + (ROUND === 'R2' ? 'on' : '') + '">' + esc(rname('R2')) + '</button></div><button id="scan" style="margin-left:8px">종이 채점표 사진으로 넣기</button><span class="sp"></span>' +
     '<div class="flagrow" style="border:0;padding:0"><b>참가자 조회에 ' + esc(rname(ROUND)) + ' 결과 공개</b><label class="switch"><input type="checkbox" id="pub" ' + (D.cfg[pubKey] === 'Y' ? 'checked' : '') + '><span></span></label></div></div>' +
     (keys.length ? '<div class="chips" style="margin-bottom:16px">' + keys.map(k => { const g = R[k]; return '<button class="chip ' + (k === RES_GROUP ? 'on' : '') + '" data-g="' + esc(k) + '">' + esc(GL(k)) + '<small>' + g.completed + '/' + g.total + '</small></button>'; }).join('') + '</div><div id="rg"></div>' +
       '<div class="row" style="margin-top:16px"><button id="xall">전체 부문 결과 엑셀</button>' + (App.DEMO ? '<button id="fake">데모: 이 부문 임의 채점 채우기</button>' : '') + '</div>' : '<div class="empty">편성된 조가 있어야 결과가 나와요.</div>');
   $$('[data-r]').forEach(b => b.addEventListener('click', () => { ROUND = b.dataset.r; RES_GROUP = null; results(); }));
+  $('#scan').addEventListener('click', () => scanDialog(ROUND));
   $('#pub').addEventListener('change', e => {
     const on = e.target.checked;
     const go = () => call('setConfig', { values: { [pubKey]: on ? 'Y' : 'N' } }).then(() => { toast(on ? '결과를 공개했어요' : '결과를 숨겼어요', 'ok'); refresh(); }).catch(onErr);

@@ -375,8 +375,13 @@ var App = (function () {
           var r = p.who === 'prize' ? H('prizeAttach', { name: p.name, birth: p.birth, phone4: p.phone4, id: p.id, pid: p.pid, kind: p.kind, ref: ref })
             : H('staffAttach', { t: p.t, phone4: p.phone4, kind: p.kind, ref: ref });
           if (!r.ok) return res(r);
+          var tx = p.ocr && typeof window !== 'undefined' && window.__demoOcr ? window.__demoOcr('upload:' + p.kind) : null;   // 시험용
+          if (tx) return res({ ok: true, data: { ok: true, ocr: p.kind === 'bank' ? KC.parseBankText(tx) : KC.parseIdText(tx) } });
           return res({ ok: true, data: { ok: true, ocrError: p.ocr ? '데모에서는 글자 인식(OCR)을 하지 않아요. 실제 운영에서는 구글 드라이브가 사진 속 글자를 읽어 칸을 채워 줍니다.' : '' } });
         }
+        // 서류 대조: 데모에는 실제 사진이 없어서 글자를 못 읽어요 (시험용으로 window.__demoOcr(ref)가 있으면 그 글자를 씀)
+        if (a === 'gas.paperPhoto') return res({ ok: true, data: { ref: 'demo:채점표_' + String(p.name || '').slice(0, 60) + '.jpg' } });
+        if (a === 'gas.ocrRef') { var dt = typeof window !== 'undefined' && window.__demoOcr ? window.__demoOcr(p.ref) : null; return res({ ok: true, data: dt ? { text: dt, img: '' } : { text: '', demo: true } }); }
         if (a === 'gas.status') return res({ ok: true, data: { demo: true, templates: {} } });
         if (a === 'gas.pdf') return res(H('myDoc', p));
         res({ ok: false, error: '데모 모드에서는 구글 문서·시트를 만들 수 없어요. 워드·엑셀로 받기를 눌러 주세요.', demo: true });

@@ -215,7 +215,7 @@ var FM = (function () {
         var slots = [];
         ds.forEach(function (x) {
           var rg = po(x.groupKey).range[x.sessionId] || [1, c[x.sessionId] || 0], g = split(x.groupKey);
-          for (var n = rg[0]; n <= rg[1]; n++) slots.push({ no: String(n), mark: n === rg[0] ? '▶ ' + (multiDiv ? g.div + ' ' + g.cat + ' ' : gks.length > 1 ? g.cat + ' ' : '') + (x.label || x.no + '조') + (x.startTime ? ' ' + x.startTime : '') : '' });
+          for (var n = rg[0]; n <= rg[1]; n++) slots.push({ no: String(n), gk: x.groupKey, sid: x.sessionId, mark: n === rg[0] ? '▶ ' + (multiDiv ? g.div + ' ' + g.cat + ' ' : gks.length > 1 ? g.cat + ' ' : '') + (x.label || x.no + '조') + (x.startTime ? ' ' + x.startTime : '') : '' });
         });
         var blank = !slots.length;
         if (blank) for (var b = 1; b <= per; b++) slots.push({ no: String(b), mark: '' });
@@ -579,7 +579,7 @@ var FM = (function () {
     });
   }
 
-  return { FORMS: FORMS, build: build, toAOA: toAOA, judgeDayPages: judgeDayPages, pageRows: pageRows, nextNo: nextNo, numbers: numbers, fmtNo: fmtNo, period: period, common: common, winners: winners,
+  return { FORMS: FORMS, build: build, toAOA: toAOA, judgeDayPages: judgeDayPages, perfOrders: perfOrders, pageRows: pageRows, nextNo: nextNo, numbers: numbers, fmtNo: fmtNo, period: period, common: common, winners: winners,
     koDate: koDate, koDateW: koDateW, md: md, mdw: mdw, dot: dot, birthDot: birthDot, fullBirth: fullBirth, spaced: spaced, won: won, hm: hm, phoneFmt: phoneFmt,
     setDeps: function (k, t) { K = k || K; T = t || T; } };
 })();

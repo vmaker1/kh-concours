@@ -24,17 +24,19 @@ var KC = (function () {
     Logs: ['time', 'actor', 'action', 'detail'],
     // 수정 기록: 누가 언제 무엇을 어떻게 바꿨는지 (곡목은 바뀌기 전·후 그대로, 연락처·주소처럼 개인 정보는 '바뀜'만)
     History: ['hid', 'time', 'actor', 'pid', 'round', 'field', 'before', 'after', 'note'],
+    // 사진으로 넣은 종이 채점표 — 어느 장을 누가 언제 넣었고 사진은 어디 있는지
+    Papers: ['paperId', 'round', 'judgeId', 'key', 'ref', 'count', 'changed', 'by', 'at'],
     // 시간표 설계: 날짜(경연일) 하루가 한 줄. blocks = 그날 들어갈 부문 목록(JSON)
     Plan: ['dayId', 'round', 'date', 'start', 'amEnd', 'pmStart', 'lunchMin', 'gap', 'breaks', 'venue', 'piano', 'note', 'blocks', 'endBy', 'restEvery', 'restMin'],
     // 심사위원·진행요원 — 본인이 링크로 들어와 정보 입력. 주민번호·계좌번호는 브라우저에서 암호화된 값(E1.…)만 저장
     Staff: ['staffId', 'kind', 'name', 'affiliation', 'title', 'orgHead', 'phone', 'email', 'birth', 'zip', 'address',
       'bank', 'holder', 'accountMask', 'accountEnc', 'rrnMask', 'rrnEnc', 'idFile', 'bankFile', 'sign', 'idCheck',
-      'agreeAt', 'pledgeAt', 'contractAt', 'submittedAt', 'token', 'status', 'wage', 'nameEn', 'note', 'updatedAt'],
+      'agreeAt', 'pledgeAt', 'contractAt', 'submittedAt', 'token', 'status', 'wage', 'nameEn', 'note', 'updatedAt', 'selfCheck', 'docCheck'],
     // 진행요원 근무일 — plan(예정, 계약서 근로일별 근로시간) / start·end(실제, 인건비)
     Work: ['workId', 'staffId', 'date', 'planStart', 'planEnd', 'start', 'end', 'breakMin', 'role', 'note'],
     // 입상자 상금 수령 정보
     Prizes: ['pid', 'holderType', 'holder', 'relation', 'bank', 'accountMask', 'accountEnc', 'rrnMask', 'rrnEnc',
-      'bankFile', 'familyFile', 'idCheck', 'attend', 'attendCount', 'mailAddress', 'agreeAt', 'submittedAt', 'amount', 'status', 'note'],
+      'bankFile', 'familyFile', 'idCheck', 'attend', 'attendCount', 'mailAddress', 'agreeAt', 'submittedAt', 'amount', 'status', 'note', 'selfCheck', 'docCheck'],
     // 참가자 신청 (공결공문 등)
     Requests: ['reqId', 'pid', 'kind', 'recipient', 'attn', 'target', 'accompName', 'note', 'status', 'reply', 'docId', 'createdAt', 'decidedAt'],
     // 발급대장 — 공문·확인서 번호와 만든 파일
@@ -47,7 +49,7 @@ var KC = (function () {
   var KEYS = {
     Config: 'key', Groups: 'groupKey', Participants: 'id', Sessions: 'sessionId', Entries: 'entryId',
     Judges: 'judgeId', Scores: 'scoreId', Submissions: 'subId', Plan: 'dayId',
-    Staff: 'staffId', Work: 'workId', Prizes: 'pid', Requests: 'reqId', Docs: 'docId', Seasons: 'no', Archive: 'aid', History: 'hid'
+    Staff: 'staffId', Work: 'workId', Prizes: 'pid', Requests: 'reqId', Docs: 'docId', Seasons: 'no', Archive: 'aid', History: 'hid', Papers: 'paperId'
   };
 
   var DEFAULT_CONFIG = {
@@ -1240,7 +1242,7 @@ var KC = (function () {
 
   // ── 관리자 ──
   // 화면이 가진 자료 버전이 지금과 같으면 시트를 읽지 않고 '그대로'만 알려 줌
-  var LOAD_TABLES = ['Config', 'Groups', 'Participants', 'Sessions', 'Entries', 'Judges', 'Scores', 'Submissions', 'Plan', 'Staff', 'Work', 'Prizes', 'Requests', 'Docs', 'Seasons', 'History'];
+  var LOAD_TABLES = ['Config', 'Groups', 'Participants', 'Sessions', 'Entries', 'Judges', 'Scores', 'Submissions', 'Plan', 'Staff', 'Work', 'Prizes', 'Requests', 'Docs', 'Seasons', 'History', 'Papers'];
   def('adminLoad', 'admin', false, function (db, p, auth) {
     var ver = db.store.ver ? db.store.ver() : '';
     if (p.ver && ver && s(p.ver) === ver) return { same: true, ver: ver };
@@ -1258,7 +1260,7 @@ var KC = (function () {
       submissions: db.t('Submissions'), results: results, plan: db.t('Plan'),
       staff: db.t('Staff'), work: db.t('Work'), prizes: db.t('Prizes'), requests: db.t('Requests'), docs: db.t('Docs'), judgePeople: judgeSummary(db),
       seasons: db.t('Seasons'),   // 통계만 (명단은 archiveSearch로 따로)
-      history: db.t('History').slice(-3000)   // 수정 기록 (최근 것)
+      history: db.t('History').slice(-3000), papers: db.t('Papers')   // 수정 기록 (최근 것)
     };
   });
 
@@ -1683,6 +1685,20 @@ var KC = (function () {
     return true;
   });
 
+  /* 명단 점검 기록 — 몇 차 점검을 누가 언제, 그때 남은 문제 수 (최근 40번) */
+  def('saveCheck', 'admin', true, function (db, p, auth) {
+    var L = []; try { L = JSON.parse(s(db.cfg().checkLog) || '[]'); } catch (e) { L = []; }
+    if (!Array.isArray(L)) L = [];
+    var round = p.round === 'R2' ? 'R2' : 'R1';
+    var no = L.filter(function (x) { return x.round === round; }).length + 1;
+    var who = s(p.by) || (auth && auth.name) || '관리자';
+    var o = { no: no, round: round, time: db.store.now(), by: who.slice(0, 20), bad: +p.bad || 0, warn: +p.warn || 0, info: +p.info || 0, total: +p.total || 0, placed: +p.placed || 0, note: s(p.note).slice(0, 200) };
+    L.push(o); if (L.length > 40) L = L.slice(-40);
+    db.upsert('Config', [{ key: 'checkLog', value: JSON.stringify(L) }]);
+    db.log('admin', 'saveCheck', round + ' ' + no + '차 · 문제 ' + o.bad + ' · 주의 ' + o.warn);
+    return o;
+  });
+
   def('setCutline', 'admin', true, function (db, p) {
     var gk = s(p.groupKey), cut = s(p.cutline);
     var g = computeGroup(db, 'R1', gk);
@@ -1721,6 +1737,41 @@ var KC = (function () {
     var v = s(p.value);
     db.upsert('Scores', [{ scoreId: p.round + '|' + p.pid + '|' + p.judgeId, round: p.round, pid: p.pid, sessionId: e.sessionId, judgeId: p.judgeId, value: v, comment: s(p.comment), updatedAt: db.store.now() + ' (관리자)' }]);
     return true;
+  });
+
+  /* 종이 채점표 사진 → 점수 (관리자가 화면에서 확인한 값만)
+   *  { round, judgeId, key, ref, rows:[{pid, value}], overwrite:false, submit:true }
+   *  · 이미 전산(태블릿)으로 넣은 값과 다르면 overwrite일 때만 바꿈 · 빈 값은 건너뜀
+   *  · submit이면 이 장에 들어간 조를 '제출'로 표시(종이) */
+  def('paperScores', 'admin', true, function (db, p, auth) {
+    var round = p.round === 'R2' ? 'R2' : 'R1', rc = roundCfg(db.cfg(), round), jid = s(p.judgeId);
+    var j = db.t('Judges').filter(function (x) { return x.judgeId === jid && x.round === round; })[0];
+    if (!j) fail('심사위원을 골라 주세요.');
+    var ent = {}; db.t('Entries').forEach(function (e) { if (e.round === round) ent[e.pid] = e; });
+    var cur = {}; db.t('Scores').forEach(function (x) { if (x.round === round && x.judgeId === jid) cur[x.pid] = x; });
+    var now = db.store.now(), up = [], ses = {}, out = { saved: 0, same: 0, kept: 0, skipped: 0 };
+    (p.rows || []).forEach(function (r) {
+      var pid = s(r.pid), v = s(r.value), e = ent[pid];
+      if (!e || v === '') { out.skipped++; return; }
+      var n = +v;
+      if (rc.mode === 'ox' && !(v === '0' || v === '1')) fail('O 또는 X만 넣을 수 있어요.');
+      if (rc.mode === 'rank' && !(n >= 1 && n <= rc.max && Math.floor(n) === n)) fail('1~' + rc.max + ' 사이 등위만 넣을 수 있어요.');
+      var old = cur[pid];
+      if (old && s(old.value) !== '' && s(old.value) === v) { out.same++; ses[e.sessionId] = 1; return; }
+      if (old && s(old.value) !== '' && !p.overwrite) { out.kept++; return; }
+      up.push({ scoreId: round + '|' + pid + '|' + jid, round: round, pid: pid, sessionId: e.sessionId, judgeId: jid, value: v, comment: old ? s(old.comment) : '', updatedAt: now + ' (종이 사진)' });
+      ses[e.sessionId] = 1; out.saved++;
+    });
+    if (up.length) db.upsert('Scores', up);
+    if (p.submit) {
+      var have = {}; db.t('Submissions').forEach(function (x) { have[x.sessionId + '|' + x.judgeId] = 1; });
+      var subs = Object.keys(ses).filter(function (sid) { return !have[sid + '|' + jid]; }).map(function (sid) { return { subId: sid + '|' + jid, sessionId: sid, judgeId: jid, submittedAt: now + ' (종이)' }; });
+      if (subs.length) db.upsert('Submissions', subs);
+      out.submitted = subs.length;
+    }
+    db.append('Papers', [{ paperId: 'P' + db.store.uid().slice(0, 10), round: round, judgeId: jid, key: s(p.key).slice(0, 120), ref: /^(drive:[\w-]{10,}|demo:.{1,120})$/.test(s(p.ref)) ? s(p.ref) : '', count: String(out.saved + out.same), changed: String(out.kept), by: s(p.by || (auth && auth.name) || '').slice(0, 20), at: now }]);
+    db.log('admin', 'paperScores', j.name + ' ' + round + ' 저장 ' + out.saved + ' · 같음 ' + out.same + ' · 전산 유지 ' + out.kept);
+    return out;
   });
 
   // ── 현장(진행요원) ──
@@ -2070,6 +2121,70 @@ var KC = (function () {
     return out;
   }
 
+  /* 서류 대조 — 입력한 값이 신분증·통장·등본 사진 글자 안에 있는지
+   *  kind: 'id'(신분증) | 'family'(등본 등 주민번호 서류) | 'bank'(통장)
+   *  entered: { name, rrn(13자리) 또는 rrnMask('850101-1******'), bank, account 또는 accountMask, holder }
+   *  ocr: { text?: 사진 전체 글자, parsed?: parseIdText/parseBankText 결과 }  — text가 있으면 '글자 안에 있는가'로, 없으면 읽어 낸 칸끼리 비교
+   *  → { result: 'ok'|'diff'|'check', f: { name|rrn|bank|account|holder: 'ok'|'diff'|'unread' }, seen: { 칸: 사진에서 읽은 값(가림) } }
+   *  값 자체는 돌려주지 않고(가린 것만), 저장도 'ok/diff/unread' 표시만 */
+  function docMatch(kind, entered, ocr) {
+    entered = entered || {}; ocr = ocr || {};
+    var text = s(ocr.text), P = ocr.parsed || (text ? (kind === 'bank' ? parseBankText(text) : parseIdText(text)) : {}) || {};
+    var flat = text.replace(/\s+/g, ''), dgt = text.replace(/[\s\-–—.·]/g, '');
+    var f = {}, seen = {};
+    var hasDigits = function (d) { if (!d || !dgt) return false; var i = dgt.indexOf(d); while (i >= 0) { if (!/\d/.test(dgt.charAt(i - 1) || '') && !/\d/.test(dgt.charAt(i + d.length) || '')) return true; i = dgt.indexOf(d, i + 1); } return false; };
+    var nameChk = function (key, val, pv) {
+      var n = s(val).replace(/\s+/g, ''); if (!n) return;
+      if (flat && flat.indexOf(n) >= 0) f[key] = 'ok';
+      else if (pv) { f[key] = s(pv).replace(/\s+/g, '') === n ? 'ok' : 'diff'; seen[key] = s(pv); }
+      else f[key] = 'unread';
+    };
+    var maskR = function (d) { return d.length >= 7 ? d.slice(0, 6) + '-' + d.charAt(6) + '******' : d; };
+    var maskA = function (d) { return d.length > 7 ? d.slice(0, 3) + d.slice(3, -4).replace(/\d/g, '*') + d.slice(-4) : d; };
+    if (kind === 'id' || kind === 'family') {
+      nameChk('name', entered.name, kind === 'id' ? P.name : '');
+      if (kind === 'family' && s(entered.holder) && s(entered.holder) !== s(entered.name)) nameChk('holder', entered.holder, '');
+      var rf = digits(entered.rrn), rm = digits(s(entered.rrnMask).replace(/\*/g, '')), pr = digits(P.rrn);
+      if (rf.length === 13 || rm.length >= 7) {
+        if (rf.length === 13 && hasDigits(rf)) f.rrn = 'ok';
+        else if (pr.length === 13) { f.rrn = rf.length === 13 ? (pr === rf ? 'ok' : 'diff') : (pr.slice(0, 7) === rm.slice(0, 7) ? 'ok' : 'diff'); seen.rrn = maskR(pr); }
+        else f.rrn = 'unread';
+      }
+    } else {
+      var bk = s(entered.bank);
+      if (bk) {
+        var re = null; for (var i = 0; i < BANKS.length; i++) if (BANKS[i][1] === bk) { re = BANKS[i][0]; break; }
+        if (re && text && re.test(text)) f.bank = 'ok';
+        else if (P.bank) { f.bank = P.bank === bk ? 'ok' : 'diff'; seen.bank = P.bank; }
+        else f.bank = text && !re && flat.indexOf(bk.replace(/\s+/g, '')) >= 0 ? 'ok' : 'unread';
+      }
+      var af = digits(entered.account), am = s(entered.accountMask), pa = digits(P.account);
+      if (af.length >= 8 || am) {
+        if (af.length >= 8 && hasDigits(af)) f.account = 'ok';
+        else if (pa.length >= 8) {
+          if (af.length >= 8) f.account = pa === af ? 'ok' : 'diff';
+          else { var md = digits(am.replace(/\*/g, '0')), vis = am.replace(/[^\d*]/g, ''); f.account = vis.length === pa.length && vis.split('').every(function (c, k) { return c === '*' || c === pa.charAt(k); }) ? 'ok' : (md ? 'diff' : 'unread'); }
+          seen.account = maskA(pa);
+        } else f.account = 'unread';
+      }
+      nameChk('holder', entered.holder, P.holder);
+    }
+    var vals = Object.keys(f).map(function (k) { return f[k]; });
+    return { result: !vals.length ? 'check' : vals.indexOf('diff') >= 0 ? 'diff' : vals.every(function (v) { return v === 'ok'; }) ? 'ok' : 'check', f: f, seen: seen };
+  }
+  // 본인 화면에서 보낸 대조 결과 — 표시(ok/diff/unread)만 남기고 값은 버림
+  function cleanCheck(v, now) {
+    var o = v; if (typeof v === 'string') { try { o = JSON.parse(v); } catch (e) { return ''; } }
+    if (!o || typeof o !== 'object') return '';
+    var out = { at: s(now || o.at).slice(0, 19) };
+    ['id', 'bank', 'family'].forEach(function (k) {
+      var x = o[k]; if (!x || typeof x !== 'object') return;
+      var y = {}; ['name', 'rrn', 'bank', 'account', 'holder'].forEach(function (f) { if (/^(ok|diff|unread)$/.test(s(x[f]))) y[f] = s(x[f]); });
+      if (Object.keys(y).length) out[k] = y;
+    });
+    return Object.keys(out).length > 1 ? JSON.stringify(out) : '';
+  }
+
   function staffByToken(db, p) {
     var t = s(p.t);
     if (t.length < 12) fail('링크가 올바르지 않습니다. 사무국에서 받은 주소를 그대로 열어 주세요.');
@@ -2363,7 +2478,7 @@ var KC = (function () {
     return o;
   }
 
-  var STAFF_ADMIN_FIELDS = ['kind', 'name', 'affiliation', 'title', 'orgHead', 'phone', 'email', 'wage', 'status', 'note', 'nameEn', 'idCheck'];
+  var STAFF_ADMIN_FIELDS = ['kind', 'name', 'affiliation', 'title', 'orgHead', 'phone', 'email', 'wage', 'status', 'note', 'nameEn', 'idCheck', 'docCheck'];
   def('saveStaff', 'admin', true, function (db, p) {
     var have = {}; db.t('Staff').forEach(function (x) { have[x.staffId] = x; });
     var rows = (p.staff || []).map(function (x) {
@@ -2414,6 +2529,8 @@ var KC = (function () {
     var enc = function (v) { v = s(v); if (v && !/^E1\.[A-Za-z0-9+/=._-]+$/.test(v)) fail('개인정보 암호화가 되지 않았습니다. 화면을 새로 고친 뒤 다시 시도해 주세요.'); return v; };
     if ('rrnEnc' in p) { o.rrnEnc = enc(p.rrnEnc); o.rrnMask = s(p.rrnMask).replace(/[^\d*-]/g, '').slice(0, 14); }
     if ('accountEnc' in p) { o.accountEnc = enc(p.accountEnc); o.accountMask = s(p.accountMask).replace(/[^\d*-]/g, '').slice(0, 24); }
+    if ('rrnEnc' in p || 'accountEnc' in p || ('bank' in o && o.bank !== s(st.bank)) || ('holder' in o && o.holder !== s(st.holder))) o.docCheck = '';
+    if ('selfCheck' in p) o.selfCheck = cleanCheck(p.selfCheck, db.store.now());
     var ag = p.agree || {}, now = db.store.now();
     if (st.kind === 'judge') { if (ag.privacy) o.agreeAt = now; }
     else { if (ag.privacy) o.agreeAt = now; if (ag.pledge) o.pledgeAt = now; if (ag.contract) o.contractAt = now; }
@@ -2445,6 +2562,7 @@ var KC = (function () {
     if (!/^(drive:[\w-]{10,}|demo:.{1,120}|data:image\/png;base64,[A-Za-z0-9+/=]{20,120000})$/.test(ref)) fail('파일 정보가 올바르지 않습니다.');
     var o = { staffId: st.staffId, updatedAt: db.store.now() }; o[col] = ref;
     if (col === 'idFile') o.idCheck = '';   // 새로 올리면 주민번호 확인을 다시 (서버 글자 인식 또는 관리자 확인)
+    if (col !== 'sign') o.docCheck = '';    // 서류가 바뀌면 담당자 대조도 다시
     db.upsert('Staff', [o]);
     return { old: st[col] || '', staffId: st.staffId };
   });
@@ -2506,7 +2624,8 @@ var KC = (function () {
     var o = { pid: q.id, holderType: holderType, holder: s(p.holder).slice(0, 30), relation: holderType === '보호자' ? s(p.relation).slice(0, 10) : '본인',
       bank: s(p.bank).slice(0, 20), accountEnc: enc(p.accountEnc), accountMask: s(p.accountMask).replace(/[^\d*-]/g, '').slice(0, 24),
       attend: s(p.attend).slice(0, 10), attendCount: digits(p.attendCount).slice(0, 2), mailAddress: s(p.mailAddress).slice(0, 200),
-      agreeAt: db.store.now(), submittedAt: db.store.now(), status: '제출' };
+      agreeAt: db.store.now(), submittedAt: db.store.now(), status: '제출', docCheck: '' };
+    if ('selfCheck' in p) o.selfCheck = cleanCheck(p.selfCheck, db.store.now());
     if (cfg.collectRrn === 'Y') { o.rrnEnc = enc(p.rrnEnc); o.rrnMask = s(p.rrnMask).replace(/[^\d*-]/g, '').slice(0, 14); }
     db.upsert('Prizes', [o]);
     db.log(q.name, 'submitPrize', '');
@@ -2520,12 +2639,13 @@ var KC = (function () {
     var row = db.t('Prizes').filter(function (x) { return x.pid === q.id; })[0];
     var o = { pid: q.id }; o[col] = ref; if (!row) o.status = '작성중';
     if (col === 'familyFile') o.idCheck = '';
+    o.docCheck = '';
     db.upsert('Prizes', [o]);
     return { old: row ? row[col] || '' : '', pid: q.id };
   });
   def('savePrizes', 'admin', true, function (db, p) {
     db.upsert('Prizes', (p.rows || []).map(function (r) {
-      var o = { pid: s(r.pid) }; ['amount', 'status', 'note', 'idCheck'].forEach(function (k) { if (k in r) o[k] = s(r[k]); }); return o;
+      var o = { pid: s(r.pid) }; ['amount', 'status', 'note', 'idCheck', 'docCheck'].forEach(function (k) { if (k in r) o[k] = s(r[k]); }); return o;
     }).filter(function (r) { return r.pid; }));
     return true;
   });
@@ -2619,7 +2739,7 @@ var KC = (function () {
     splitDivision: splitDivision, normCategory: normCategory, pieceEditState: pieceEditState, regionOf: regionOf, isFar: isFar,
     planDay: planDay, retimeDay: retimeDay, nameKey: nameKey, pieceChangeKind: pieceChangeKind, FIELD_LABEL: FIELD_LABEL, planAll: planAll, autoPlan: autoPlan, durMin: durMin, parseSec: parseSec, fmtSec: fmtSec, parseBlocks: parseBlocks,
     withholding: withholding, prizeTable: prizeTable, prizeAmount: prizeAmount, workMinutes: workMinutes, staffPay: staffPay, weekKey: weekKey,
-    parseIdText: parseIdText, parseBankText: parseBankText, judgeCovers: judgeCovers,
+    parseIdText: parseIdText, parseBankText: parseBankText, docMatch: docMatch, cleanCheck: cleanCheck, judgeCovers: judgeCovers,
     parseJudgeRates: parseJudgeRates, judgeDayFee: judgeDayFee, parseDayInfo: parseDayInfo, dayInfoStr: dayInfoStr, isWeekend: isWeekend,
     applicantStats: applicantStats, gradeKey: gradeKey, groupKeyCmp: groupKeyCmp, splitSizes: splitSizes,
     checkTimes: checkTimes, checkSessions: checkSessions, parseBreaks: parseBreaks, perSecDefault: perSecDefault,

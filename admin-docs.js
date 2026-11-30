@@ -284,17 +284,100 @@ var ADMX = (function () {
     return '<div class="chips">' + b(!!x.address, '정보') + b(!!x.accountMask, '계좌') + (D().cfg.collectRrn !== 'N' ? b(!!x.rrnMask, '주민번호') : '') + (D().cfg.collectIdCopy !== 'N' ? idb : '') + b(!!x.bankFile, '통장') +
       b(!!x.agreeAt, judge ? '동의·서약' : '동의') + (judge ? '' : b(!!x.pledgeAt, '보안서약') + b(!!x.contractAt, '계약')) + b(!!x.sign, '서명') + '</div>';
   }
+  /* ---------- 서류 대조: 입력한 주민번호·계좌·예금주 ↔ 신분증·통장·등본 사진 글자 (담당자 화면에서만 풀어서 비교) ---------- */
+  var FLAB = { name: '이름', rrn: '주민번호', bank: '은행', account: '계좌번호', holder: '예금주' };
+  var FST = { ok: ['ok', '✓'], diff: ['bad', '다름'], unread: ['warn', '못 읽음'] };
+  function nowLocal() { var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; }; return App.today() + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+  function chkJSON(v) { try { return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+  function docBadge(x) {
+    var c = chkJSON(x.docCheck), sc = chkJSON(x.selfCheck), h = '';
+    if (c) h += '<span class="badge ' + (c.r === 'ok' ? 'ok' : c.r === 'diff' ? 'bad' : 'warn') + '" style="font-size:12px" title="' + esc((c.at || '') + ' ' + (c.by || '')) + '">대조 ' + (c.r === 'ok' ? (c.m ? '✓ 직접 확인' : '✓ 일치') : c.r === 'diff' ? '다름' : '확인') + '</span>';
+    else if (x.submittedAt) h += '<span class="badge" style="font-size:12px">대조 전</span>';
+    if (sc && !c) { var bad = ['id', 'bank', 'family'].some(function (k) { return sc[k] && Object.keys(sc[k]).some(function (f) { return sc[k][f] === 'diff'; }); }); if (bad) h += '<span class="badge bad" style="font-size:12px" title="본인이 제출할 때 사진에서 읽은 값과 다르게 입력했어요">본인 입력≠사진</span>'; }
+    return h;
+  }
+  function docReview(who) {
+    var d = D(), prize = who === 'prize';
+    var people = prize ? FM.winners(d).map(function (w) { var x = d.prizes.filter(function (y) { return y.pid === w.pid; })[0]; return x && x.submittedAt ? { key: w.pid, name: w.p.name, sub: KC.groupLabel(w.groupKey) + ' ' + w.award, x: x, p: w.p } : null; }).filter(Boolean)
+      : d.staff.filter(function (x) { return !/삭제/.test(x.status) && (x.idFile || x.bankFile) && x.submittedAt; }).map(function (x) { return { key: x.staffId, name: x.name, sub: x.kind === 'judge' ? '심사위원' : '진행요원', x: x }; });
+    if (!people.length) return toast(prize ? '상금 수령 정보를 제출한 입상자가 없어요' : '서류를 제출한 사람이 없어요', 'bad');
+    askPass('서류 대조 — 키 비밀번호').then(function (priv) {
+      if (!priv) return;
+      var R = {}, m = modal('<h2>서류 대조 — ' + (prize ? '입상자 상금' : '심사위원·진행요원') + '</h2>' +
+        '<p class="small muted" style="margin-top:-4px">올라온 ' + (prize ? '통장·주민번호 서류' : '신분증·통장') + ' 사진의 글자를 다시 읽어, 본인이 입력한 값이 사진 안에 있는지 맞춰 봐요. <b>✓</b> 사진과 같음 · <b style="color:var(--bad)">다름</b> 사진과 다름 · <b>못 읽음</b> 사진이 흐리거나 가려짐 — 다름·못 읽음은 사진을 눌러 직접 보고 판단해 주세요. 주민번호·계좌는 이 화면에서만 풀리고 저장되지 않아요.</p>' +
+        (App.DEMO ? '<div class="note warn small">데모에는 실제 사진이 없어서 글자를 읽지 못해요 — 모두 ‘못 읽음’으로 나와요.</div>' : '') +
+        '<div class="row" style="margin:8px 0"><button class="pri" id="drgo">사진 읽고 대조 시작 (' + people.length + '명)</button><span id="drpg" class="small muted"></span><span class="sp"></span><button id="drall" disabled>일치하는 사람 모두 확인 완료</button></div>' +
+        '<div class="scroll" style="max-height:62vh"><table class="drt"><thead><tr><th>이름</th><th>입력한 값</th><th>' + (prize ? '주민번호 서류' : '신분증') + '</th><th>통장</th><th>사진</th><th></th></tr></thead><tbody>' +
+        people.map(function (P) {
+          var x = P.x, c = chkJSON(x.docCheck);
+          return '<tr data-k="' + esc(P.key) + '"><td><b>' + esc(P.name) + '</b><div class="small muted">' + esc(P.sub) + '</div>' + docBadge(x) + '</td>' +
+            '<td class="small dv">' + (prize ? '수령인 ' + esc(x.holder || '') + (x.holderType === '보호자' ? ' (보호자·' + esc(x.relation || '') + ')' : '') + '<br>' : '') + '주민번호 ' + esc(x.rrnMask || '-') + '<br>' + esc(x.bank || '') + ' ' + esc(x.accountMask || '-') + (prize ? '' : '<br>예금주 ' + esc(x.holder || '-')) + '</td>' +
+            '<td class="r1 small muted">' + (c ? '이전 대조 ' + esc(String(c.at || '').slice(5, 16)) : '') + '</td><td class="r2 small"></td><td class="im"></td><td class="ac"></td></tr>';
+        }).join('') + '</tbody></table></div><div class="row end" style="margin-top:10px"><button data-close>닫기</button></div>', { wide: true, onClose: function () { A().refresh(); } });
+      m.el.classList.add('xwide');
+      var chips = function (res) { if (!res) return '<span class="muted">파일 없음</span>'; return Object.keys(res.f).map(function (k) { var v = FST[res.f[k]]; return '<span class="badge ' + v[0] + '" style="font-size:12px">' + FLAB[k] + ' ' + v[1] + '</span>' + (res.f[k] === 'diff' && res.seen[k] ? '<div class="small" style="color:var(--bad)">사진: ' + esc(res.seen[k]) + '</div>' : ''); }).join(' ') || '<span class="muted">비교할 값 없음</span>'; };
+      var save = function (P, res, btn) {
+        var c = JSON.stringify({ at: nowLocal(), by: (A().D.me && A().D.me.name) || '담당자', r: res.r, m: res.m ? 1 : undefined, f: res.f });
+        var job = prize ? call('savePrizes', { rows: [{ pid: P.key, docCheck: c, idCheck: res.r === 'ok' ? 'admin' : P.x.idCheck }] }) : call('saveStaff', { staff: [{ staffId: P.key, docCheck: c, idCheck: res.r === 'ok' ? 'admin' : P.x.idCheck }] });
+        if (btn) busy(btn, true);
+        return job.then(function () { P.x.docCheck = c; var tr = $('tr[data-k="' + P.key + '"]', m.el); $('.ac', tr).innerHTML = '<span class="badge ' + (res.r === 'ok' ? 'ok' : 'warn') + '">' + (res.r === 'ok' ? '확인 완료' : '기록함') + '</span>'; });
+      };
+      function one(P) {
+        var x = P.x, tr = $('tr[data-k="' + P.key + '"]', m.el), idRef = prize ? x.familyFile : x.idFile, bkRef = x.bankFile;
+        $('.r1', tr).innerHTML = '<span class="muted">읽는 중…</span>';
+        var ocr = function (ref) { return ref && /^(drive|demo):/.test(ref) ? call('gas.ocrRef', { ref: ref }).catch(function (e) { return { text: '', err: e.message }; }) : Promise.resolve(null); };
+        var dec = function (v) { return v ? KCrypto.decrypt(priv, v).catch(function () { return ''; }) : Promise.resolve(''); };
+        return Promise.all([ocr(idRef), ocr(bkRef), dec(x.rrnEnc), dec(x.accountEnc)]).then(function (z) {
+          var name = prize ? P.p.name : x.name;
+          var a = z[0] ? KC.docMatch(prize ? 'family' : 'id', { name: name, rrn: z[2], rrnMask: x.rrnMask, holder: prize && x.holderType === '보호자' ? x.holder : '' }, { text: z[0].text }) : null;
+          var b = z[1] ? KC.docMatch('bank', { bank: x.bank, account: z[3], accountMask: x.accountMask, holder: x.holder }, { text: z[1].text }) : null;
+          if (b && !prize && x.holder && x.holder.replace(/\s/g, '') !== String(x.name).replace(/\s/g, '')) { b.f.holder = 'diff'; b.seen.holder = '본인 이름(' + x.name + ')과 다른 예금주'; b.result = 'diff'; }
+          var f = {}; [a, b].forEach(function (r, i) { if (r) Object.keys(r.f).forEach(function (k) { f[(i ? 'b.' : 'i.') + k] = r.f[k]; }); });
+          var vals = Object.keys(f).map(function (k) { return f[k]; });
+          var res = { r: !vals.length ? 'check' : vals.indexOf('diff') >= 0 ? 'diff' : vals.every(function (v) { return v === 'ok'; }) ? 'ok' : 'check', f: f };
+          R[P.key] = { P: P, res: res };
+          $('.r1', tr).innerHTML = z[0] && z[0].err ? '<span class="badge warn">' + esc(z[0].err) + '</span>' : chips(a);
+          $('.r2', tr).innerHTML = z[1] && z[1].err ? '<span class="badge warn">' + esc(z[1].err) + '</span>' : chips(b);
+          $('.im', tr).innerHTML = [[z[0], prize ? '서류' : '신분증'], [z[1], '통장']].map(function (q) { return q[0] && q[0].img ? '<img class="drim" alt="' + q[1] + '" title="' + q[1] + ' — 눌러서 크게" src="' + q[0].img + '">' : ''; }).join('');
+          $$('.drim', tr).forEach(function (im) { im.addEventListener('click', function () { modal('<h2>' + esc(P.name) + ' — ' + esc(im.alt) + '</h2><img src="' + im.src + '" style="max-width:100%;max-height:75vh;display:block;margin:auto"><div class="row end" style="margin-top:8px"><button data-close>닫기</button></div>', { wide: true }); }); });
+          tr.className = res.r === 'ok' ? 'okr' : res.r === 'diff' ? 'nok' : '';
+          $('.ac', tr).innerHTML = '<button class="sm ' + (res.r === 'ok' ? 'pri' : '') + '">' + (res.r === 'ok' ? '확인 완료' : '보고 확인함') + '</button>';
+          $('.ac button', tr).addEventListener('click', function (e) {
+            if (res.r === 'ok') return save(P, res, e.target).catch(onErr);
+            confirmBox(P.name + ' — 사진과 ' + (res.r === 'diff' ? '다른 칸' : '못 읽은 칸') + '이 있어요. 사진을 직접 보고 맞다고 판단했나요?', '맞아요, 확인 완료').then(function (ok) { if (ok) save(P, { r: 'ok', m: 1, f: res.f }, e.target).catch(onErr); });
+          });
+        });
+      }
+      $('#drgo', m.el).addEventListener('click', function (e) {
+        busy(e.target, true); var i = 0, done = 0, pg = $('#drpg', m.el);
+        var next = function () { if (i >= people.length) return Promise.resolve(); var P = people[i++]; return one(P).catch(function (err) { var tr = $('tr[data-k="' + P.key + '"]', m.el); $('.r1', tr).innerHTML = '<span class="badge warn">' + esc(err.message) + '</span>'; }).then(function () { done++; pg.textContent = done + ' / ' + people.length + '명'; return next(); }); };
+        Promise.all([next(), next(), next()]).then(function () {
+          busy(e.target, false); e.target.textContent = '다시 읽기';
+          var okN = Object.keys(R).filter(function (k) { return R[k].res.r === 'ok'; }).length, diffN = Object.keys(R).filter(function (k) { return R[k].res.r === 'diff'; }).length;
+          pg.innerHTML = '끝 — 일치 <b>' + okN + '</b> · 다름 <b style="color:var(--bad)">' + diffN + '</b> · 확인 필요 ' + (people.length - okN - diffN);
+          var all = $('#drall', m.el); all.disabled = !okN; all.textContent = '일치하는 ' + okN + '명 모두 확인 완료';
+        });
+      });
+      $('#drall', m.el).addEventListener('click', function (e) {
+        var ks = Object.keys(R).filter(function (k) { return R[k].res.r === 'ok'; }); if (!ks.length) return;
+        busy(e.target, true);
+        var c = function (k) { return JSON.stringify({ at: nowLocal(), by: (A().D.me && A().D.me.name) || '담당자', r: 'ok', f: R[k].res.f }); };
+        var job = prize ? call('savePrizes', { rows: ks.map(function (k) { return { pid: k, docCheck: c(k), idCheck: 'admin' }; }) }) : call('saveStaff', { staff: ks.map(function (k) { return { staffId: k, docCheck: c(k), idCheck: 'admin' }; }) });
+        job.then(function () { ks.forEach(function (k) { $('.ac', $('tr[data-k="' + k + '"]', m.el)).innerHTML = '<span class="badge ok">확인 완료</span>'; }); toast(ks.length + '명 확인 완료로 남겼어요', 'ok'); e.target.textContent = '확인 완료함'; }).catch(function (err) { busy(e.target, false); onErr(err); });
+      });
+    });
+  }
   function staffTab() {
     var d = D(), staff = d.staff.filter(function (x) { return !/삭제/.test(x.status); }).sort(function (a, b) { return KC.cmpKo(a.kind + a.name, b.kind + b.name); });
     var work = {}; d.work.forEach(function (w) { (work[w.staffId] = work[w.staffId] || []).push(w); });
     var linked = {}; d.judges.forEach(function (j) { if (j.staffId) linked[j.staffId] = 1; });
-    var h = '<div class="card"><div class="row"><h2 style="margin:0">심사위원 · 진행요원</h2><span class="sp"></span><button id="sfjud">심사위원 명단에서 불러오기</button><button class="pri" id="sfadd">사람 추가</button></div>' +
+    var h = '<div class="card"><div class="row"><h2 style="margin:0">심사위원 · 진행요원</h2><span class="sp"></span><button id="sfjud">심사위원 명단에서 불러오기</button><button id="sfchk">서류 대조</button><button class="pri" id="sfadd">사람 추가</button></div>' +
       '<p class="small muted">사람마다 <b>개인 링크</b>를 보내면, 본인이 휴대폰 뒷 4자리로 들어와 소속·주소·계좌·주민번호를 넣고 신분증·통장 사진을 올린 뒤 동의·서약·계약에 서명해요. 사진 속 글자는 자동으로 읽어 칸을 채웁니다.</p>' +
       (staff.length ? '<div class="scroll"><table><thead><tr><th>구분</th><th>이름</th><th>소속·직함 / 근무</th><th>진행</th><th></th></tr></thead><tbody>' + staff.map(function (x) {
         var ws = (work[x.staffId] || []).sort(function (a, b) { return KC.cmpKo(a.date, b.date); });
         return '<tr><td><span class="badge ' + (x.kind === 'judge' ? 'acc' : '') + '">' + (x.kind === 'judge' ? '심사위원' : '진행요원') + '</span></td><td><b>' + esc(x.name) + '</b><div class="small muted">' + esc(App.phone4(x.phone)) + '</div></td>' +
           '<td class="small">' + (x.kind === 'judge' ? esc([x.affiliation, x.title].filter(Boolean).join(' · ')) + (linked[x.staffId] ? '' : ' <span class="badge warn">심사 배정 없음</span>') : (ws.length ? ws.map(function (w) { return md(w.date); }).join(' ') + ' <span class="muted">(' + ws.length + '일)</span>' : '<span class="badge warn">근무일 없음</span>')) + '</td>' +
-          '<td>' + (x.submittedAt ? '<span class="badge ok">제출</span> ' : '') + steps(x) + '</td><td style="white-space:nowrap"><button class="sm" data-lk="' + esc(x.staffId) + '">링크</button>' + (x.kind === 'staff' ? '<button class="sm" data-wk="' + esc(x.staffId) + '">근무일</button>' : '') + '<button class="sm ghost" data-ed="' + esc(x.staffId) + '">수정</button><button class="sm ghost" data-fl="' + esc(x.staffId) + '">서류</button></td></tr>';
+          '<td>' + (x.submittedAt ? '<span class="badge ok">제출</span> ' : '') + docBadge(x) + steps(x) + '</td><td style="white-space:nowrap"><button class="sm" data-lk="' + esc(x.staffId) + '">링크</button>' + (x.kind === 'staff' ? '<button class="sm" data-wk="' + esc(x.staffId) + '">근무일</button>' : '') + '<button class="sm ghost" data-ed="' + esc(x.staffId) + '">수정</button><button class="sm ghost" data-fl="' + esc(x.staffId) + '">서류</button></td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">아직 없어요. [심사위원 명단에서 불러오기]를 누르면 심사위원 탭의 명단으로 만들어져요.</div>') + '</div>';
     // 상금
     var groups = {}; d.groups.forEach(function (g) { groups[g.groupKey] = g; });
@@ -306,10 +389,10 @@ var ADMX = (function () {
       (wins.length ? '<div class="scroll" style="margin-top:8px"><table><thead><tr><th>부문</th><th>순위</th><th>이름</th><th class="n">상금</th><th>수령 정보</th><th>시상식</th></tr></thead><tbody>' + wins.map(function (w) {
         var x = pz[w.pid] || {}, amt = x.amount !== undefined && x.amount !== '' ? +x.amount : KC.prizeAmount(d.cfg, groups[w.groupKey], w.award);
         return '<tr><td class="small">' + esc(KC.groupLabel(w.groupKey)) + '</td><td>' + esc(w.award) + '</td><td><b>' + esc(w.p.name) + '</b></td><td class="n"><input data-pza="' + esc(w.pid) + '" value="' + (amt || '') + '" inputmode="numeric" style="width:110px;min-height:32px;padding:3px 6px;text-align:right"></td>' +
-          '<td class="small">' + (x.submittedAt ? '<span class="badge ok">제출</span> ' + esc((x.holderType === '보호자' ? '보호자 ' : '') + x.holder + ' · ' + x.bank + ' ' + x.accountMask) : '<span class="badge">미제출</span>') +
+          '<td class="small">' + (x.submittedAt ? '<span class="badge ok">제출</span> ' + docBadge(x) + ' ' + esc((x.holderType === '보호자' ? '보호자 ' : '') + x.holder + ' · ' + x.bank + ' ' + x.accountMask) : '<span class="badge">미제출</span>') +
           '<div class="chips" style="margin-top:4px">' + (x.bankFile ? '<button class="sm ghost" data-pfr="' + esc(x.bankFile) + '">통장</button>' : (x.submittedAt ? '<span class="badge warn">통장 없음</span>' : '')) +
           (x.familyFile ? '<button class="sm ghost" data-pfr="' + esc(x.familyFile) + '">주민번호 서류</button>' + (x.idCheck === 'ok' || x.idCheck === 'admin' ? '<span class="badge ok">✓주민번호</span>' : '<button class="sm" data-pid-ok="' + esc(w.pid) + '">' + (x.idCheck === 'norrn' ? '주민번호 안 보임 — 확인' : '주민번호 확인') + '</button>') : (x.submittedAt ? '<span class="badge warn">주민번호 서류 없음</span>' : '')) + '</div></td><td class="small">' + esc(x.attend || '') + (x.attendCount ? ' ' + esc(x.attendCount) + '명' : '') + '</td></tr>';
-      }).join('') + '</tbody></table></div><div class="row end" style="margin-top:8px"><button id="pzsave">상금 저장</button></div>' : '<div class="empty">본선 입상이 정해지면 여기에 나와요.</div>') + '</div>';
+      }).join('') + '</tbody></table></div><div class="row end" style="margin-top:8px"><button id="pzchk">서류 대조</button><button id="pzsave">상금 저장</button></div>' : '<div class="empty">본선 입상이 정해지면 여기에 나와요.</div>') + '</div>';
     // 지급명세
     h += '<div class="card"><h2>지급명세</h2><div class="grid g3">' + [['pay_judge', '심사비', '심사일 × 1일 심사비, 기타소득 8.8%', '지급용 원문'], ['pay_prize', '상금', '순위 경쟁 상금, 기타소득 4.4%', '지급용 원문'], ['pay_staff', '진행요원 인건비', '근로시간 + 주휴, 시급 ' + won(d.cfg.hourlyWage) + '원', '인사팀 제출용']].map(function (x) {
       return '<div class="panel"><b>' + x[1] + '</b><div class="small muted">' + x[2] + '</div><div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="sm" data-pay="' + x[0] + '">명세 만들기</button><button class="sm pri" data-hr="' + x[0] + '">' + x[3] + '</button></div></div>';
@@ -324,6 +407,8 @@ var ADMX = (function () {
     bindSwitches(A().view());
     $('#sfadd').addEventListener('click', function () { editStaff({ kind: 'staff' }); });
     $('#sfjud').addEventListener('click', importJudges);
+    $('#sfchk').addEventListener('click', function () { docReview('staff'); });
+    var pzc = $('#pzchk'); if (pzc) pzc.addEventListener('click', function () { docReview('prize'); });
     $$('[data-ed]').forEach(function (b) { b.addEventListener('click', function () { editStaff(d.staff.filter(function (x) { return x.staffId === b.dataset.ed; })[0]); }); });
     $$('[data-lk]').forEach(function (b) { b.addEventListener('click', function () { linkBox(d.staff.filter(function (x) { return x.staffId === b.dataset.lk; })[0]); }); });
     $$('[data-wk]').forEach(function (b) { b.addEventListener('click', function () { editWork(d.staff.filter(function (x) { return x.staffId === b.dataset.wk; })[0]); }); });
